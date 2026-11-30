@@ -1,0 +1,106 @@
+# 11 冷记忆 - 重构与改动台账
+
+> 读法：先看 §0 分节目录，按需跳节；本文件不整本读。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-11-30。
+
+## 0. 分节目录
+
+| § | 标题 | 起始行 |
+|---|---|---|
+| §1 | 工程基线 | 18 |
+| §2 | 改动台账 | 34 |
+| §3 | 依赖与构建配置 | 52 |
+| §4 | 网络与传输层（预留） | 62 |
+| §5 | 数据库与资源 | 78 |
+| §6 | 文档修订 | 87 |
+| §7 | A/B 路线与 A 验证线 | 96 |
+
+## 1. 工程基线
+
+状态：已上机验证（2026-11-30 构建、装机；验收设备固定为 PLR-AL30 / Android 12 / API 31，用户主力机；工作机 M2010J19SC 暂不使用；A 真实 Key 联调通过；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回；工具审批未开始）
+
+| 项 | 值 | 证据 |
+|---|---|---|
+| 包名 / applicationId | `com.czz.dsh_app` | `app/build.gradle:6`、`app/build.gradle:14` |
+| 模块 | `:app` | `settings.gradle:36` |
+| minSdk / targetSdk / compileSdk | 29 / 36 / 36.1 | `app/build.gradle:15-16`、`app/build.gradle:7-11` |
+| Gradle | 9.5.0（wrapper） | `gradle/wrapper/gradle-wrapper.properties:4` |
+| AGP | 9.2.1 | `gradle/libs.versions.toml:2` |
+| JDK / Java | Java 11 | `app/build.gradle:31-32` |
+| 语言 | Java（无 Kotlin 源码） | `app/src/main/java/com/czz/dsh_app/activity/MainActivity.java:1` |
+| 构建命令 | `.\gradlew.bat :app:assembleDebug` | 已上机验证（BUILD SUCCESSFUL，35 tasks，2026-11-30） |
+| 装机命令 | `adb install -r app\build\outputs\apk\debug\app-debug.apk` | 已上机验证（PLR-AL30，Success） |
+
+## 2. 改动台账
+
+| 日期 | 文件 | 行数变化 | 改了什么（为什么） | 回退方法 |
+|---|---|---|---|---|
+| 2026-11-30 | `net/DshFollowSnapshot.java`、`net/DshHostTransport.java`、`chat/ChatTransport.java`、`chat/ChatViewModel.java`、`activity/MainActivity.java` | 约 +140 行 | B 历史接回：`DshFollowSnapshot` 暴露 `raw`，`DshHostTransport.loadHistory()` 用 `followOnce(maxMessages=20)` 解析 `records[]` 的 `user/message`/`assistant/message` 文本；`ChatTransport.loadHistory()` 默认空实现（A 不受影响）；`ChatViewModel` 构造时加载；切换 B 会话前 `resetChatState()` 清 `ViewModelStore`，避免 `recreate()` 复用旧 ViewModel/transport（Why：切换会话、杀 App 重开要看到该会话历史） | `git checkout --` 上述已跟踪文件；新增的两个 B 文件回退即删；整体回退可恢复 B spike 前版本 |
+| 2026-11-30 | `net/DshHostClient.java`（361 行）、`DshSessionSummary.java`（32）、`DshFollowSnapshot.java`（35）、`net/DshHostTransport.java`（397）、`config/BHostStore.java`（70）、`res/xml/network_security_config.xml`（8）、`res/layout/activity_main.xml`（137）、`activity/MainActivity.java`（392）、`values/strings.xml`、`test/net/DshHostClientTest.java`（49）、`test/net/DshHostTransportTest.java`（74） | 新增约 1,200 行；`MainActivity` 210 -> 392 | B spike：`/connect` 换 Cookie -> `/api/remote.mux` -> `session/list/follow/create/prompt/cancel`；消费 DSH `text-chunks`/`turn/end`；手机 B 配置（Host/Token/会话选择）与 `B · <title>` 状态；只放行 `127.0.0.1`/`localhost` 明文（Why：B 是验收主线，A 只做验证线） | 删除新增 B 类、`config/BHostStore.java`、`res/xml/network_security_config.xml`；`git checkout -- MainActivity.java activity_main.xml strings.xml AndroidManifest.xml` |
+| 2026-11-30 | `net/DshHostClient.java:253-265`、`net/DshHostTransport.java:313-331` | +9/-2 | 修复 B 停止竞态：`postApi` 在 `synchronized` 内取 Cookie 快照，缺 Cookie 抛 `IOException`；`cancel` 捕获 `RuntimeException`；避免 `Request.Builder.header(null)` NPE（Why：cancel 与 finish/invalidateSession 并发，2026-11-30 实测 `FATAL EXCEPTION: dsh-host-transport`） | `git checkout --` 两个文件（会回到崩溃版本，不建议） |
+| 2026-11-30 | `chat/` 六类、`net/DeepSeekDirectTransport.java`、`ui/MessageAdapter.java`、`layout/item_message.xml`、`layout/activity_main.xml`、`activity/MainActivity.java`、`values/strings.xml` | 新增 `chat/` 6 文件 450 行、`net/` 241 行、`ui/` 62 行、`item_message.xml` 27 行；`activity_main.xml` 127 行；`MainActivity` 210 行 | 期一底座契约 + A 直连验证线：六个 transport/state 类、SSE 解析、401/429/5xx/网络分类、EventSource 取消、纯文本消息列表与流式 TextView（Why：先验证手机端底座，B 只换 transport） | `git checkout --` 已跟踪文件；删除新增 `chat/`、`net/`、`ui/MessageAdapter.java`、`item_message.xml` |
+| 2026-11-30 | `app/src/main/java/com/czz/dsh_app/chat/ChatViewModel.java` | 191 -> 199 行 | ERROR/CANCELLED 且 assistant 内容为空时移除占位消息，避免错误后残留空 "DeepSeek" 气泡 | `git checkout -- app/src/main/java/com/czz/dsh_app/chat/ChatViewModel.java` |
+| 2026-11-30 | `dsh-mobile-开发计划.md` | 0 -> 23064 bytes（移入仓库根） | 开发计划从原工程外位置移入工程，A/B 路线与五期重排（Why：后续修改不再申请工作区外权限） | 删除该文件；若已提交则 `git rm` |
+| 2026-11-30 | `app/build.gradle`、`gradle/libs.versions.toml`、`AndroidManifest.xml`、`config/ApiKeyStore.java`、`activity/MainActivity.java`、`layout/activity_main.xml`、`values/strings.xml` | `ApiKeyStore` +34；其余 +130/-30（`git diff --numstat`） | 期一第 1 步：补 okhttp/gson/lifecycle/recyclerview 依赖、INTERNET 权限、Key 首次启动输入与 SharedPreferences 存取（Why：流式对话前置；Key 不落代码/仓库） | `git checkout --` 已跟踪文件；删除 `config/ApiKeyStore.java` |
+| 2026-11-30 | `activity/BaseActivity.java`、`activity/MainActivity.java`、`build.gradle`、`app/build.gradle` | `BaseActivity` +111/-1；`MainActivity` +82/-18；根 `build.gradle` 0/-2；`app/build.gradle` +8/-3 | Java 基线收口：钩子 `initView -> initData -> initListener -> loadData`、`getBinding()` 改 `inflateBinding()`、edge-to-edge helper、清理 Kotlin Compose 残留（Why：统一 Java 回调与生命周期顺序） | `git restore --staged --worktree` 上述文件；`BaseActivity` 为本次新增，回退即删除 |
+| 2026-11-30 | `Memory/README.md` + `Memory/冷记忆/` 6 本 | 0 -> 223 行 / 7 文件 | 建立随 git 的冷记忆（长期项目，换机可续；7 个文件见 `Memory/`） | 删除 `Memory/` 整个目录 |
+| 2026-11-30 | `tools/check_memory_lite.ps1` | 0 -> 132 行 | 链接/章节号/目录行号一致性检查，提交前闸门（自测见 `工作摘要.md` 2026-11-30） | 删除该脚本 |
+| 2026-11-30 | `.gitignore` | +46/-18（当前行数 52） | 覆盖 Android 构建产物、签名、日志、IDE；Memory/ 不忽略（`git check-ignore -v` 可复核） | `git checkout -- .gitignore` |
+| 2026-11-30 | `AGENTS.md` | 0 -> 6 行 | 会话入口与两条硬线（先读记忆、提交前跑检查；原文见 `AGENTS.md`） | 删除该文件 |
+| 2026-11-30 | `local.properties` | 内容不变（仅取消跟踪） | 从 git 索引移除（本机 SDK 路径不入库；`git ls-files` 曾显示其被跟踪） | `git add local.properties` 恢复跟踪（不建议） |
+
+## 3. 依赖与构建配置
+
+状态：已上机验证（2026-11-30 构建成功）
+
+- 当前依赖（`app/build.gradle:40-49`）：`activity 1.8.0`、`appcompat 1.6.1`、`constraintlayout 2.1.4`、`material 1.10.0`、`okhttp 4.12.0`（`okhttp-core` / `okhttp-sse`）、`gson 2.10.1`、`lifecycle 2.6.2`（`viewmodel` / `livedata`）、`recyclerview 1.3.2`；测试 `junit` / `espresso`。
+- 版本声明：`gradle/libs.versions.toml:2-13`、`gradle/libs.versions.toml:16-28`。
+- 已移除：`activity-ktx`；根 `build.gradle` 无 Kotlin Compose 插件；`app/build.gradle:34-36` 仅 `viewBinding`。
+- 待补：Room 2.6+（`annotationProcessor`）留到期四/会话持久化。
+- 状态：已上机验证。
+
+## 4. 网络与传输层
+
+状态：A 已上机验证（真实 Key 完成/流式/停止/旋转，2026-11-30）；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回（同日晚）；工具审批未开始
+
+- A 直连：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:1-241`，`https://api.deepseek.com/chat/completions`，`model=deepseek-chat`，`stream=true`；OkHttp connect 10s / read 5min / write 30s；SSE `choices[0].delta.content`，`[DONE]` 完成；401/403 AUTH、429 RATE_LIMIT、5xx SERVER、其余 4xx PROTOCOL、IO/超时 NETWORK；`EventSource.cancel()`。
+- 上机：假 Key `sk-test-a` -> `tv_status` 显示 `API Key 无效或无权限`；系统代理指向黑洞 `10.255.255.1:8080` 时请求停在 `连接中`，点“停止” -> `已停止`；恢复网络后再次 401；横竖屏旋转消息不重复、不崩。
+- 错误状态曾残留空 assistant 行，已在 `ChatViewModel.finish()` 对 ERROR/CANCELLED 且内容为空时删除，见 `app/src/main/java/com/czz/dsh_app/chat/ChatViewModel.java`。
+- 真实 Key 联调（2026-11-30）：`你好`/`hello` 完成；`List ... 2000` 抓 `生成中…` + `tv_streaming` 部分 1..70；`List ... 5000` 在 4411 字符时点停止 -> `已停止`，保留部分内容 6261 字符，1s 后无增长；横竖屏 `hello` 会话 2 行不重复、不崩。Key 由用户输入，未记录/未提交。
+- B（DSH Host）已实现：`net/DshHostClient.java:1-361` 负责 `/connect` 换 Cookie、`/api/session/list` unary、`/api/remote.mux` + `session/follow`；`net/DshHostTransport.java:1-486` 消费 `assistant-stream` 的 `text-chunks` 与 `turn/end`，并用 `followOnce` 回填历史；`config/BHostStore.java:1-70` 存 Host/Token/会话；不落 DeepSeek Key。协议证据见 §7。
+- B 上机（2026-11-30）：`/connect` 302、`session/list` 48 条、测试会话 `transport-ok reply`（`session-539115ee-eb72-4375-9155-95b685a01b41`）；发 `hello` 收到完整回复并 `tv_status=完成`；长文请求点停止 -> `已停止`，无新文字。期间发现并修复取消竞态 NPE（见 §2 第二行）。
+- 已配 `network_security_config.xml` 仅放行 `127.0.0.1`/`localhost` 明文；`MainActivity.showHostDialog()` 对 Host/Token 字段关闭 autofill（MIUI 自动保存弹窗会顶掉对话框）。
+- B 入口复测：打开 Host 对话框点“启用 B”（`android:id/button1`）-> Toast `B 模式已启用`，状态行仍 `B · transport-ok reply`；横竖屏各 3 条 `tv_content`、pid 15358 不变、`tv_status=已停止`，无重复/崩。
+- B 历史接回（2026-11-30）：切换 `技术验证实验室`/`Phone-b-ok confirmation` 后，状态行 `B · <title>` 与消息列表同步切换；`adb shell am force-stop` 后重开 `Phone-b-ok confirmation`，历史消息仍在，`tv_status=完成`。实现：`DshFollowSnapshot.raw` -> `records[]` 的 `user/message`/`assistant/message` 文本；`MainActivity.resetChatState()` 在 `recreate()` 前清 `ViewModelStore`（否则复用旧 ViewModel/transport）。历史加载后会 `invalidateSession`，下一轮重新 `/connect`；实测重开后发 `Reply with exactly: history-ok` 返回精确 `history-ok`，`tv_status=完成`。证据：`adb shell uiautomator dump` 的 `tv_api_key_status`/`tv_status`/`tv_content`。
+- 未验证：工具审批/控制通道。
+- 状态：A 的 401/停止/旋转/真实 Key 完成态/流式中间态已上机验证；B 首次读写/停止/入口按钮/旋转已验证，其余未验证。
+
+## 5. 数据库与资源
+
+状态：部分实现（无 DB；对话 UI 已上机验证）
+
+- 当前无 Room 依赖与实体：`app/build.gradle:40-49`。
+- 对话 UI：`app/src/main/res/layout/activity_main.xml:1-127`（标题/Key 状态/状态行/RecyclerView/流式 TextView/输入行）、`app/src/main/res/layout/item_message.xml:1-27`、`app/src/main/java/com/czz/dsh_app/ui/MessageAdapter.java:1-62`；Key 状态在 `activity_main.xml:22-41`，文案在 `values/strings.xml`。
+- 计划：Room 2.6+，`annotationProcessor` 生成 DAO；DB 写入走单线程 Executor。证据：`dsh-mobile-开发计划.md` §6/§7。
+- 状态：UI 已上机验证；Room 未引入。
+
+## 6. 文档修订
+
+状态：已入库（内容未单独验证）
+
+- 2026-11-30：开发计划从原工程外位置移入工程根 `dsh-mobile-开发计划.md`（23064 bytes），后续改动不再申请工作区外路径。
+- 2026-11-30：文档按 A/B 双路线重排：A 直连为验证线/fallback，B DSH Host Client 为验收主线；期一底座+A，期二 B，期三工具审批，期四 Room，期五工作区/传输增强。
+- 证据：`dsh-mobile-开发计划.md` 顶部声明、§1.1、§3.1、§5.1、§7、§11-§13。
+- 状态：文档已入库；具体条款未单独验证。
+
+## 7. A/B 路线与 A 验证线
+
+状态：A 已上机验证（假 Key 401、真实 Key 完成/停止/旋转）；B 首次读写/停止/入口按钮/旋转/切换会话/杀 App 重开历史接回已验证，工具审批未开始
+
+- 主线：B = DSH Host Client（共享网页端会话/工作区/工具审批）；A = 直连 DeepSeek 的调试与验证线。
+- 共用底座：`ChatTransport` / `ChatUiState` / `ChatViewModel`；A/B 只换 transport，UI 与状态机不写死 DeepSeek 字段。
+- A：`DeepSeekDirectTransport`，见 §4；真实 Key 的完成态、流式中间态、停止、旋转已验证。
+- B：`/connect?token=...` 换签名 Cookie -> `/api/remote.mux` WebSocket -> `session/list/follow/create/prompt/cancel`；不落 DeepSeek Key；开发期 `adb reverse tcp:3080 tcp:3080`。手机入口：`BHostStore` + `showHostDialog()`，状态行 `B · <title>`。
+- B 协议实测：`session/list` 用 `args._request`，`session/create/prompt/follow` 用 `args.request`；`session/follow` 帧 `snapshot`/`event`/`assistant-stream`；`assistant-stream.frame.type=chunk` 的 `text-chunks.texts[]` 拼增量，`turn/end` 且 `reason.kind=completed` 完成；`maxMessages=1` 仍可能 3 条 message-aligned record。
+- 证据：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:1-241`、`app/src/main/java/com/czz/dsh_app/net/DshHostClient.java:1-361`、`app/src/main/java/com/czz/dsh_app/net/DshHostTransport.java:1-486`、`app/src/main/java/com/czz/dsh_app/chat/ChatTransport.java:1-39`、`dsh-mobile-开发计划.md` §3.1/§5.1/§7。
+- 状态：A 的假 Key 401、真实 Key 完成态、流式中途停止、旋转已验证；B 首次 `hello` 完成、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回已验证；工具审批未开始。

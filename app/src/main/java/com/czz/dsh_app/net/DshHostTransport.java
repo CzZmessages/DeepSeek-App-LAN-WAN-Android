@@ -1,0 +1,486 @@
+package com.czz.dsh_app.net;
+
+import com.czz.dsh_app.chat.ChatError;
+import com.czz.dsh_app.chat.ChatMessage;
+import com.czz.dsh_app.chat.ChatRequest;
+import com.czz.dsh_app.chat.ChatTransport;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+/**
+ * B 主线：把 DSH Host 的 session/follow 流映射成 ChatTransport。
+ *
+ * <p>一轮 = 打开 follow 订阅 -> 收到 snapshot 后 prompt -> 消费 assistant-stream 的
+ * text-chunks -> turn/end 结束。一轮结束后 mux 关闭，API Peer 失效，下一轮重新 /connect。</p>
+ */
+public final class DshHostTransport implements ChatTransport {
+
+    private final DshHostClient client;
+    private final String defaultSessionId;
+    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "dsh-host-transport");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final AtomicBoolean finished = new AtomicBoolean();
+    private final AtomicBoolean historyLoading = new AtomicBoolean();
+
+    private volatile Listener listener;
+    private volatile WebSocket socket;
+    private volatile String activeSessionId;
+    private volatile String promptText;
+    private volatile String streamId;
+    private volatile boolean prompted;
+    private volatile boolean hasDelta;
+    private volatile String finalText = "";
+
+    public DshHostTransport(DshHostClient client, String defaultSessionId) {
+        this.client = client;
+        this.defaultSessionId = defaultSessionId;
+    }
+
+    @Override
+    public void loadHistory(Listener historyListener) {
+        if (historyListener == null || defaultSessionId == null || defaultSessionId.isEmpty()) {
+            return;
+        }
+        if (listener != null || !historyLoading.compareAndSet(false, true)) {
+            return;
+        }
+        io.execute(() -> {
+            try {
+                DshFollowSnapshot snapshot = client.followOnce(defaultSessionId, 20);
+                historyListener.onHistory(historyFromSnapshot(snapshot.getRaw()));
+            } catch (IOException | RuntimeException ignored) {
+                // 历史是增强项，失败时保持空会话。
+            } finally {
+                client.invalidateSession();
+                historyLoading.set(false);
+            }
+        });
+    }
+
+    private static List<ChatMessage> historyFromSnapshot(JsonObject raw) {
+        List<ChatMessage> messages = new ArrayList<>();
+        if (raw == null) {
+            return messages;
+        }
+        JsonArray records = raw.getAsJsonArray("records");
+        if (records == null) {
+            return messages;
+        }
+        for (JsonElement element : records) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject record = element.getAsJsonObject();
+            if (!record.has("type") || !"event".equals(record.get("type").getAsString())) {
+                continue;
+            }
+            JsonObject event = record.has("event") ? record.getAsJsonObject("event") : null;
+            if (event == null || !event.has("type")) {
+                continue;
+            }
+            String eventType = event.get("type").getAsString();
+            if ("user/message".equals(eventType)) {
+                String text = userMessageText(event);
+                if (!text.isEmpty()) {
+                    messages.add(new ChatMessage(ChatMessage.Role.USER, text, false));
+                }
+            } else if ("assistant/message".equals(eventType)) {
+                String text = messageText(event);
+                if (!text.isEmpty()) {
+                    messages.add(new ChatMessage(ChatMessage.Role.ASSISTANT, text, false));
+                }
+            }
+        }
+        return messages;
+    }
+
+    private static String userMessageText(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null || !data.has("content")) {
+            return "";
+        }
+        JsonElement content = data.get("content");
+        if (content == null || content.isJsonNull()) {
+            return "";
+        }
+        if (content.isJsonPrimitive()) {
+            return content.getAsString();
+        }
+        if (!content.isJsonArray()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (JsonElement element : content.getAsJsonArray()) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject part = element.getAsJsonObject();
+            if (part.has("type") && "text".equals(part.get("type").getAsString())
+                    && part.has("text") && !part.get("text").isJsonNull()) {
+                builder.append(part.get("text").getAsString());
+            }
+        }
+        return builder.toString();
+    }
+
+    @Override
+    public void send(ChatRequest request, Listener listener) {
+        if (this.listener != null) {
+            listener.onError(new ChatError(ChatError.Kind.PROTOCOL, "上一条消息还没结束", 0, false));
+            return;
+        }
+        String sessionId = request.getSessionId();
+        if (sessionId == null || sessionId.isEmpty()) {
+            sessionId = defaultSessionId;
+        }
+        if (sessionId == null || sessionId.isEmpty()) {
+            listener.onError(new ChatError(ChatError.Kind.PROTOCOL, "没有选中的 DSH 会话", 0, false));
+            return;
+        }
+        String text = lastUserText(request.getMessages());
+        if (text.isEmpty()) {
+            listener.onError(new ChatError(ChatError.Kind.PROTOCOL, "没有可发送的用户消息", 0, false));
+            return;
+        }
+
+        this.listener = listener;
+        this.activeSessionId = sessionId;
+        this.promptText = text;
+        this.streamId = "transport-" + UUID.randomUUID();
+        this.prompted = false;
+        this.hasDelta = false;
+        this.finalText = "";
+        this.finished.set(false);
+        this.cancelled.set(false);
+
+        listener.onStarted(sessionId);
+        io.execute(this::openSubscription);
+    }
+
+    private void openSubscription() {
+        if (isDone()) {
+            return;
+        }
+        try {
+            socket = client.openMux(new MuxListener());
+        } catch (IOException error) {
+            fail(toChatError(error));
+        }
+    }
+
+    private final class MuxListener extends WebSocketListener {
+
+        @Override
+        public void onOpen(WebSocket webSocket, Response response) {
+            if (isDone()) {
+                webSocket.close(1000, "cancelled");
+                return;
+            }
+            JsonObject frame = DshHostClient.followOpenFrame(
+                    streamId, activeSessionId, 1);
+            if (!webSocket.send(frame.toString())) {
+                fail(new ChatError(ChatError.Kind.NETWORK, "mux 发送 follow 失败", 0, true));
+            }
+        }
+
+        @Override
+        public void onMessage(WebSocket webSocket, String text) {
+            handleFrame(text);
+        }
+
+        @Override
+        public void onFailure(WebSocket webSocket, Throwable error, Response response) {
+            if (cancelled.get()) {
+                return;
+            }
+            fail(new ChatError(ChatError.Kind.NETWORK,
+                    error == null ? "mux 连接失败" : error.getMessage(), 0, true));
+        }
+
+        @Override
+        public void onClosed(WebSocket webSocket, int code, String reason) {
+            if (isDone()) {
+                return;
+            }
+            fail(new ChatError(ChatError.Kind.NETWORK, "mux 已关闭: " + reason, 0, true));
+        }
+    }
+
+    private void handleFrame(String text) {
+        if (isDone()) {
+            return;
+        }
+        try {
+            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+            String type = root.get("type").getAsString();
+            if ("item".equals(type)) {
+                JsonObject value = root.getAsJsonObject("value");
+                if (value == null || !value.has("type")) {
+                    return;
+                }
+                String valueType = value.get("type").getAsString();
+                if ("snapshot".equals(valueType)) {
+                    sendPromptOnce();
+                } else if ("assistant-stream".equals(valueType)) {
+                    handleAssistantStream(value);
+                } else if ("event".equals(valueType)) {
+                    handleEvent(value);
+                }
+            } else if ("error".equals(type)) {
+                JsonObject error = root.getAsJsonObject("error");
+                String code = error != null && error.has("code") ? error.get("code").getAsString() : "unknown";
+                String message = error != null && error.has("message") ? error.get("message").getAsString() : "";
+                fail(new ChatError(ChatError.Kind.PROTOCOL, code + " " + message, 0, false));
+            } else if ("end".equals(type)) {
+                fail(new ChatError(ChatError.Kind.NETWORK, "mux 在完成前结束", 0, true));
+            }
+        } catch (RuntimeException error) {
+            fail(new ChatError(ChatError.Kind.PROTOCOL,
+                    "解析 mux 帧失败: " + error.getMessage(), 0, false));
+        }
+    }
+
+    private void sendPromptOnce() {
+        if (prompted || isDone()) {
+            return;
+        }
+        prompted = true;
+        io.execute(() -> {
+            if (isDone()) {
+                return;
+            }
+            try {
+                if (!client.prompt(activeSessionId, promptText)) {
+                    fail(new ChatError(ChatError.Kind.PROTOCOL, "DSH 没有接受这条消息", 0, false));
+                }
+            } catch (IOException error) {
+                fail(toChatError(error));
+            }
+        });
+    }
+
+    private void handleAssistantStream(JsonObject value) {
+        JsonObject frame = value.has("frame") ? value.getAsJsonObject("frame") : null;
+        if (frame == null || !frame.has("type")) {
+            return;
+        }
+        if (!"chunk".equals(frame.get("type").getAsString())) {
+            return;
+        }
+        JsonObject chunk = frame.has("chunk") ? frame.getAsJsonObject("chunk") : null;
+        String delta = textFromChunk(chunk);
+        if (delta.isEmpty()) {
+            return;
+        }
+        hasDelta = true;
+        Listener current = listener;
+        if (current != null) {
+            current.onDelta(delta);
+        }
+    }
+
+    private static String textFromChunk(JsonObject chunk) {
+        if (chunk == null || !chunk.has("type")) {
+            return "";
+        }
+        String type = chunk.get("type").getAsString();
+        if ("text-chunks".equals(type)) {
+            StringBuilder builder = new StringBuilder();
+            JsonArray texts = chunk.getAsJsonArray("texts");
+            if (texts != null) {
+                for (JsonElement element : texts) {
+                    if (!element.isJsonNull()) {
+                        builder.append(element.getAsString());
+                    }
+                }
+            }
+            return builder.toString();
+        }
+        if ("text".equals(type) && chunk.has("text")) {
+            return chunk.get("text").getAsString();
+        }
+        return "";
+    }
+
+    private void handleEvent(JsonObject value) {
+        JsonObject event = value.has("event") ? value.getAsJsonObject("event") : null;
+        if (event == null || !event.has("type")) {
+            return;
+        }
+        String eventType = event.get("type").getAsString();
+        if ("assistant/message".equals(eventType)) {
+            String text = messageText(event);
+            if (!text.isEmpty()) {
+                finalText = text;
+            }
+            return;
+        }
+        if (!"turn/end".equals(eventType)) {
+            return;
+        }
+        String reason = reasonKind(event);
+        if ("completed".equals(reason)) {
+            if (!hasDelta && !finalText.isEmpty()) {
+                hasDelta = true;
+                Listener current = listener;
+                if (current != null) {
+                    current.onDelta(finalText);
+                }
+            }
+            complete();
+        } else if ("cancelled".equals(reason) || "canceled".equals(reason)) {
+            cancelled.set(true);
+            fail(ChatError.cancelled());
+        } else {
+            fail(new ChatError(ChatError.Kind.SERVER,
+                    "turn 结束原因: " + (reason.isEmpty() ? "unknown" : reason), 0, false));
+        }
+    }
+
+    private static String messageText(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null || !data.has("message")) {
+            return "";
+        }
+        JsonObject message = data.getAsJsonObject("message");
+        JsonArray content = message.has("content") ? message.getAsJsonArray("content") : null;
+        if (content == null) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (JsonElement element : content) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject part = element.getAsJsonObject();
+            if (part.has("type") && "text".equals(part.get("type").getAsString())
+                    && part.has("text") && !part.get("text").isJsonNull()) {
+                builder.append(part.get("text").getAsString());
+            }
+        }
+        return builder.toString();
+    }
+
+    private static String reasonKind(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null || !data.has("reason")) {
+            return "";
+        }
+        JsonObject reason = data.getAsJsonObject("reason");
+        return reason != null && reason.has("kind") ? reason.get("kind").getAsString() : "";
+    }
+
+    private static String lastUserText(List<ChatMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ChatMessage message = messages.get(i);
+            if (message.getRole() == ChatMessage.Role.USER && !message.getContent().isEmpty()) {
+                return message.getContent();
+            }
+        }
+        return "";
+    }
+
+    @Override
+    public void cancel() {
+        if (finished.get()) {
+            return;
+        }
+        cancelled.set(true);
+        String sessionId = activeSessionId;
+        closeSocket();
+        io.execute(() -> {
+            if (sessionId == null) {
+                return;
+            }
+            try {
+                client.cancel(sessionId);
+            } catch (IOException | RuntimeException ignored) {
+                // The local stop is authoritative for this spike.
+            }
+        });
+        fail(ChatError.cancelled());
+    }
+
+    @Override
+    public void close() {
+        cancel();
+        io.shutdownNow();
+        client.close();
+    }
+
+    private void complete() {
+        finish(null);
+    }
+
+    private void fail(ChatError error) {
+        finish(error);
+    }
+
+    private void finish(ChatError error) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        Listener current = listener;
+        closeSocket();
+        reset();
+        client.invalidateSession();
+        if (current == null) {
+            return;
+        }
+        if (error == null) {
+            current.onCompleted();
+        } else {
+            current.onError(error);
+        }
+    }
+
+    private void reset() {
+        listener = null;
+        activeSessionId = null;
+        promptText = null;
+        streamId = null;
+        socket = null;
+        prompted = false;
+        hasDelta = false;
+        finalText = "";
+    }
+
+    private void closeSocket() {
+        WebSocket current = socket;
+        socket = null;
+        if (current != null) {
+            current.close(1000, "done");
+        }
+    }
+
+    private boolean isDone() {
+        return finished.get() || cancelled.get();
+    }
+
+    private static ChatError toChatError(IOException error) {
+        String message = error.getMessage() == null ? "DSH 连接失败" : error.getMessage();
+        if (message.contains("HTTP 401") || message.contains("HTTP 403")) {
+            return new ChatError(ChatError.Kind.AUTH, message, 401, false);
+        }
+        return new ChatError(ChatError.Kind.NETWORK, message, 0, true);
+    }
+}

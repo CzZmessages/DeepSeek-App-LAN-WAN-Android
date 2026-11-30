@@ -1,0 +1,361 @@
+package com.czz.dsh_app.net;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+/**
+ * Minimal read-only DSH Host client used by the B-spike probe.
+ *
+ * <p>It deliberately owns no Android or chat state. The one-shot {@link #followOnce}
+ * closes its mux socket, so it cannot be mistaken for the long-lived transport.</p>
+ */
+public final class DshHostClient implements Closeable {
+    private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    private static final long FOLLOW_TIMEOUT_SECONDS = 20L;
+
+    private final OkHttpClient http;
+    private final HttpUrl baseUrl;
+    private final String token;
+    private String cookie;
+
+    public DshHostClient(String baseUrl, String token) {
+        this.baseUrl = HttpUrl.get(requireTrailingSlash(baseUrl));
+        this.token = token;
+        this.http = new OkHttpClient.Builder()
+                .followRedirects(false)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build();
+    }
+
+    /** Exchanges the launch token for the API Cookie, once per client. */
+    public synchronized void connect() throws IOException {
+        if (cookie != null) {
+            return;
+        }
+        HttpUrl url = baseUrl.newBuilder()
+                .addPathSegment("connect")
+                .addQueryParameter("token", token)
+                .addQueryParameter("interactions", "none")
+                .build();
+        Request request = new Request.Builder().url(url).get().build();
+        try (Response response = http.newCall(request).execute()) {
+            String setCookie = response.header("Set-Cookie");
+            if (response.code() != 302 || setCookie == null || setCookie.isEmpty()) {
+                throw new IOException("DSH /connect failed: HTTP " + response.code());
+            }
+            cookie = setCookie.split(";", 2)[0];
+        }
+    }
+
+    /** Reads the Host Session list; {@code sessionId} and title are the fields the probe needs. */
+    public List<DshSessionSummary> listSessions() throws IOException {
+        connect();
+        JsonObject payload = new JsonObject();
+        JsonObject args = new JsonObject();
+        args.add("_request", new JsonObject());
+        payload.add("args", args);
+
+        JsonObject message = new JsonObject();
+        message.addProperty("type", "client-request");
+        message.addProperty("rpcId", UUID.randomUUID().toString());
+        message.addProperty("method", "session/list");
+        message.add("payload", payload);
+
+        JsonObject root = postApi("session/list", message);
+        JsonObject result = root.getAsJsonObject("result");
+        if (result == null || !result.get("ok").getAsBoolean()) {
+            throw new IOException("DSH session/list rejected: " + root);
+        }
+        JsonArray items = result.getAsJsonObject("value").getAsJsonArray("items");
+        List<DshSessionSummary> sessions = new ArrayList<>();
+        for (JsonElement element : items) {
+            JsonObject item = element.getAsJsonObject();
+            sessions.add(new DshSessionSummary(
+                    item.get("sessionId").getAsString(),
+                    readTitle(item),
+                    item.has("cwd") && !item.get("cwd").isJsonNull() ? item.get("cwd").getAsString() : "",
+                    item.has("running") && item.get("running").getAsBoolean()));
+        }
+        return sessions;
+    }
+
+    /** Creates a new Host Session rooted at {@code cwd}. */
+    public String createSession(String cwd) throws IOException {
+        JsonObject request = new JsonObject();
+        request.addProperty("cwd", cwd);
+        JsonObject value = okValue(callRemote("session/create", "request", request), "session/create");
+        return value.get("sessionId").getAsString();
+    }
+
+    /**
+     * Submits one user prompt. The caller subscribes with {@code session/follow} first so
+     * the stream is already open before this returns.
+     */
+    public boolean prompt(String sessionId, String text) throws IOException {
+        JsonObject request = new JsonObject();
+        request.addProperty("requestId", UUID.randomUUID().toString());
+        request.addProperty("sessionId", sessionId);
+        request.addProperty("mode", "queue");
+        JsonArray content = new JsonArray();
+        JsonObject part = new JsonObject();
+        part.addProperty("type", "text");
+        part.addProperty("text", text);
+        content.add(part);
+        request.add("content", content);
+        JsonObject value = okValue(callRemote("session/prompt", "request", request), "session/prompt");
+        return value.has("accepted") && value.get("accepted").getAsBoolean();
+    }
+
+    /** Requests cancellation of the active turn; the stream still ends with {@code turn/end}. */
+    public void cancel(String sessionId) throws IOException {
+        JsonObject request = new JsonObject();
+        request.addProperty("sessionId", sessionId);
+        okValue(callRemote("session/cancel", "request", request), "session/cancel");
+    }
+
+    /** Opens the long-lived mux socket. One socket is allowed per API Peer. */
+    public WebSocket openMux(WebSocketListener listener) throws IOException {
+        connect();
+        Request request = new Request.Builder()
+                .url(muxUrl())
+                .header("Cookie", cookie)
+                .build();
+        return http.newWebSocket(request, listener);
+    }
+
+    /** The API Peer (and its Cookie) dies with the mux socket, so a later send must reconnect. */
+    public synchronized void invalidateSession() {
+        cookie = null;
+    }
+
+    /** Opens one bounded {@code session/follow}, returns its snapshot, then cancels the socket. */
+    public DshFollowSnapshot followOnce(String sessionId, int maxMessages) throws IOException {
+        connect();
+        String streamId = "probe-" + UUID.randomUUID();
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<DshFollowSnapshot> snapshot = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Request request = new Request.Builder()
+                .url(muxUrl())
+                .header("Cookie", cookie)
+                .build();
+        WebSocket socket = http.newWebSocket(request, new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                JsonObject frame = followOpenFrame(streamId, sessionId, maxMessages);
+                if (!webSocket.send(frame.toString())) {
+                    failure.compareAndSet(null, new IOException("DSH mux send failed"));
+                    done.countDown();
+                }
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                try {
+                    JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+                    String type = root.get("type").getAsString();
+                    if ("item".equals(type)) {
+                        JsonObject value = root.getAsJsonObject("value");
+                        if ("snapshot".equals(value.get("type").getAsString())) {
+                            snapshot.set(readSnapshot(value));
+                            done.countDown();
+                        }
+                    } else if ("error".equals(type)) {
+                        JsonObject error = root.getAsJsonObject("error");
+                        failure.compareAndSet(null, new IOException(
+                                "DSH mux error: " + error.get("code").getAsString()
+                                        + " " + error.get("message").getAsString()));
+                        done.countDown();
+                    } else if ("end".equals(type)) {
+                        failure.compareAndSet(null, new IOException("DSH mux ended before snapshot"));
+                        done.countDown();
+                    }
+                } catch (RuntimeException error) {
+                    failure.compareAndSet(null, error);
+                    done.countDown();
+                }
+            }
+
+            @Override
+            public void onFailure(WebSocket webSocket, Throwable error, Response response) {
+                failure.compareAndSet(null, error);
+                done.countDown();
+            }
+        });
+
+        try {
+            if (!done.await(FOLLOW_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                throw new IOException("DSH session/follow timed out");
+            }
+            Throwable error = failure.get();
+            if (error != null) {
+                throw new IOException("DSH session/follow failed", error);
+            }
+            DshFollowSnapshot value = snapshot.get();
+            if (value == null) {
+                throw new IOException("DSH session/follow returned no snapshot");
+            }
+            return value;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IOException("DSH session/follow interrupted", error);
+        } finally {
+            socket.cancel();
+        }
+    }
+
+    private JsonObject callRemote(String method, String paramName, JsonObject request) throws IOException {
+        connect();
+        JsonObject args = new JsonObject();
+        args.add(paramName, request);
+        JsonObject payload = new JsonObject();
+        payload.add("args", args);
+
+        JsonObject message = new JsonObject();
+        message.addProperty("type", "client-request");
+        message.addProperty("rpcId", UUID.randomUUID().toString());
+        message.addProperty("method", method);
+        message.add("payload", payload);
+        return postApi(method, message);
+    }
+
+    private static JsonObject okValue(JsonObject root, String method) throws IOException {
+        JsonObject result = root.getAsJsonObject("result");
+        if (result == null || !result.has("ok") || !result.get("ok").getAsBoolean()) {
+            throw new IOException("DSH " + method + " rejected: " + root);
+        }
+        return result.getAsJsonObject("value");
+    }
+
+    private JsonObject postApi(String endpoint, JsonObject message) throws IOException {
+        String currentCookie;
+        synchronized (this) {
+            connect();
+            currentCookie = cookie;
+        }
+        if (currentCookie == null || currentCookie.isEmpty()) {
+            throw new IOException("DSH /api/" + endpoint + " has no API Cookie");
+        }
+        Request request = new Request.Builder()
+                .url(apiUrl(endpoint))
+                .header("Cookie", currentCookie)
+                .post(RequestBody.create(message.toString(), JSON))
+                .build();
+        try (Response response = http.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) {
+                throw new IOException("DSH /api/" + endpoint + " failed: HTTP " + response.code());
+            }
+            return JsonParser.parseString(response.body().string()).getAsJsonObject();
+        }
+    }
+
+    private HttpUrl apiUrl(String endpoint) {
+        return baseUrl.newBuilder()
+                .addPathSegments("api")
+                .addPathSegments(endpoint)
+                .build();
+    }
+
+    private String muxUrl() {
+        String url = baseUrl.toString();
+        String ws = url.startsWith("https://")
+                ? "wss://" + url.substring("https://".length())
+                : "ws://" + url.substring("http://".length());
+        return ws + "api/remote.mux";
+    }
+
+    public static JsonObject followOpenFrame(String streamId, String sessionId, int maxMessages) {
+        JsonObject address = new JsonObject();
+        address.addProperty("kind", "session");
+        address.addProperty("sessionId", sessionId);
+
+        JsonObject followRequest = new JsonObject();
+        followRequest.add("address", address);
+        followRequest.addProperty("maxMessages", maxMessages);
+        followRequest.addProperty("assistantStream", true);
+
+        JsonObject args = new JsonObject();
+        args.add("request", followRequest);
+
+        JsonObject payload = new JsonObject();
+        payload.add("args", args);
+
+        JsonObject frame = new JsonObject();
+        frame.addProperty("type", "open");
+        frame.addProperty("streamId", streamId);
+        frame.addProperty("endpoint", "session/follow");
+        frame.add("payload", payload);
+        return frame;
+    }
+
+    private static DshFollowSnapshot readSnapshot(JsonObject value) {
+        long cursor = value.has("cursor") ? value.get("cursor").getAsLong() : 0L;
+        boolean hasMore = value.has("hasMore") && value.get("hasMore").getAsBoolean();
+        String title = "";
+        JsonObject projections = value.getAsJsonObject("projections");
+        if (projections != null && projections.has("values")) {
+            JsonObject values = projections.getAsJsonObject("values");
+            if (values.has("title") && !values.get("title").isJsonNull()) {
+                title = values.get("title").getAsString();
+            }
+        }
+        List<String> recordTypes = new ArrayList<>();
+        JsonArray records = value.getAsJsonArray("records");
+        if (records != null) {
+            for (JsonElement element : records) {
+                JsonObject event = element.getAsJsonObject().getAsJsonObject("event");
+                if (event != null && event.has("type")) {
+                    recordTypes.add(event.get("type").getAsString());
+                }
+            }
+        }
+        return new DshFollowSnapshot(cursor, hasMore, title, recordTypes, value);
+    }
+
+    private static String readTitle(JsonObject item) {
+        if (!item.has("projections") || item.get("projections").isJsonNull()) {
+            return "";
+        }
+        JsonObject projections = item.getAsJsonObject("projections");
+        if (!projections.has("values")) {
+            return "";
+        }
+        JsonObject values = projections.getAsJsonObject("values");
+        return values.has("title") && !values.get("title").isJsonNull()
+                ? values.get("title").getAsString()
+                : "";
+    }
+
+    private static String requireTrailingSlash(String baseUrl) {
+        return baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
+    }
+
+    @Override
+    public void close() {
+        http.connectionPool().evictAll();
+        http.dispatcher().executorService().shutdown();
+    }
+}

@@ -1,0 +1,42 @@
+# 10 冷记忆索引（唯一入口）
+
+> 用法：先在本表按触发词找到「文件 + 节」，只读命中那一节；禁止整本读 11/12/13。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-11-30。
+
+## 0. 触发词总表
+
+| 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
+|---|---|---|---|
+| 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
+| 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |
+| Key、API Key、SharedPreferences、首次启动、设置、真实 Key、联调 | `11_cold_migration.md` | §2 改动台账 / §4 网络与传输层 | Key 首次启动输入、存取、测试值清理与真实 Key 联调结果 |
+| 播放、解码、媒体、音频、视频、MediaPlayer | `13_cold_lessons.md` | §1 无播放链路（占位） | 本项目当前没有播放/解码代码，先按此排除误判 |
+| 网络、协议、SSE、流式、帧、心跳、重连 | `11_cold_migration.md` | §4 网络与传输层 | A 直连 SSE、超时、错误分类与取消的上机结果 |
+| A/B、DSH Host、Remote、协同、两端、主线 | `11_cold_migration.md` | §7 A/B 路线与 A 验证线 | A 直连验证线与 B DSH Host 主线的分工、协议形状、证据与未验证项 |
+| B、DshHostTransport、transport-ok、CLEARTEXT、明文、autofill、自动填充 | `11_cold_migration.md` | §4 网络与传输层 / §7 | B 首次读写/停止、Cookie 竞态修复、loopback 明文与 autofill 处理 |
+| 切换会话、历史、session/follow snapshot、杀 App 重开、ViewModelStore | `11_cold_migration.md` | §4 网络与传输层 / §7 | B 历史加载、切换会话与重开接回的已验证行为 |
+| 对话、聊天、RecyclerView、401、停止、取消、旋转、真实 Key、流式 | `11_cold_migration.md` | §4 网络与传输层 / §5 数据库与资源 | A 直连对话 UI、错误/取消、真实 Key 流式与旋转的上机结果 |
+| 数据库、Room、DAO、资源、持久化 | `11_cold_migration.md` | §5 数据库与资源 | Room 引入前后的配置与迁移记录 |
+| 老工程、旧行为、差异、迁移、换语言 | `12_cold_legacy.md` | §1 对照总表 | 旧假设与新行为的差异是否有意 |
+| 已知坑、踩坑、回归、报错、取消、线程 | `13_cold_lessons.md` | §1-§4 | 触发条件 + 判据，先核对再改 |
+| 待办、进度、今天做什么、昨天做了什么 | `跨天待办.md` / `工作摘要.md` | 全文 | 未完成项与按天记录（最新在最上） |
+| 提交、git、首次提交、提交前检查 | `跨天待办.md` | §提交前 | 本次提交范围与提交前闸门 |
+| 文档、计划、开发计划修订 | `11_cold_migration.md` | §6 文档修订 | `dsh-mobile-开发计划.md` 入库与 A/B 重排记录 |
+
+## 1. 状态与证据规则
+
+- 每条结论必须带以下之一：文件路径 + 行号、日志原文、一个数据。
+- 每条结论必须带状态：已上机验证 / 只编译过 / 未验证 / 已废弃。
+- 新增内容插在最前面；带序号的文件序号只增不减。
+
+## 2. 文件地图
+
+| 文件 | 用途 |
+|---|---|
+| `README.md`（Memory 根） | 六本各写什么、什么时候读 |
+| `冷记忆/10_cold_index.md` | 检索索引（唯一入口） |
+| `冷记忆/11_cold_migration.md` | 重构/改动台账 |
+| `冷记忆/12_cold_legacy.md` | 旧逻辑对照 |
+| `冷记忆/13_cold_lessons.md` | 错题本 |
+| `冷记忆/工作摘要.md` | 按天记事 |
+| `冷记忆/跨天待办.md` | 未完成项 |
