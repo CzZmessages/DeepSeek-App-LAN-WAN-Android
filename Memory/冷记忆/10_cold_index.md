@@ -8,6 +8,7 @@
 | 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
 |---|---|---|---|
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
+| 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘、不顺手重构 |
 | 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 当前仅 loopback + adb reverse，跨网络前必须补可达与明文/TLS |
 | 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
 | 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |
