@@ -24,9 +24,10 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="8dp"
+        android:layout_marginLeft="6dp"
         android:text="@string/b_host_settings"
         app:layout_constraintBottom_toBottomOf="@id/tv_title"
-        app:layout_constraintEnd_toStartOf="@id/btn_api_key"
+        app:layout_constraintLeft_toRightOf="@id/tv_title"
         app:layout_constraintTop_toTopOf="@id/tv_title" />
 
     <com.google.android.material.button.MaterialButton
@@ -34,9 +35,10 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="16dp"
+        android:layout_marginLeft="1dp"
         android:text="@string/api_key_settings"
         app:layout_constraintBottom_toBottomOf="@id/tv_title"
-        app:layout_constraintEnd_toEndOf="parent"
+      app:layout_constraintLeft_toRightOf="@id/btn_host"
         app:layout_constraintTop_toTopOf="@id/tv_title" />
 
     <TextView

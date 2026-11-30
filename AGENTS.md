@@ -4,3 +4,13 @@
 
 - 提交前必须跑 `pwsh -File tools/check_memory_lite.ps1`，exit 1 不许提交。
 - 记忆文件统一 UTF-8 无 BOM、LF 换行，避免两台机器提交时整文件 diff。
+
+## 新会话启动（续开发）
+
+新会话先读 `Memory/README.md` 和 `Memory/冷记忆/10_cold_index.md`；再按索引读 `11_cold_migration.md` §7/§2/§4 和 `跨天待办.md`，不要整本读 11/12/13。
+
+当前主线：B = DSH Host Client，A = 直连 DeepSeek API fallback；底座、会话列表、流式、停止、旋转、切换会话、杀 App 重开历史已通，不要重做。
+
+下一步顺序：① 局域网/Wi-Fi 可达 + TLS/明文白名单（回家前置）；② 工具调用显示与审批；③ 断网重连；④ 多主机 profile；⑤ 历史分页。
+
+约束：真实 Key/token 不写仓库、不贴聊天；验证设备 PLR-AL30；B 联调只用测试会话，不动 `阶段1`；每步先给目标/文件/契约/验收点，完成停下等复盘；不擅自提交。

@@ -17,7 +17,7 @@
 
 ## 1. 工程基线
 
-状态：已上机验证（2026-11-30 构建、装机；验收设备固定为 PLR-AL30 / Android 12 / API 31，用户主力机；工作机 M2010J19SC 暂不使用；A 真实 Key 联调通过；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回；工具审批未开始）
+状态：已上机验证（2026-11-30 构建、装机；验收设备固定为 PLR-AL30 / Android 12 / API 31，用户主力机；工作机 M2010J19SC 暂不使用；A 真实 Key 联调通过；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回；工具审批、局域网/TLS、断网重连未开始）
 
 | 项 | 值 | 证据 |
 |---|---|---|
@@ -61,7 +61,7 @@
 
 ## 4. 网络与传输层
 
-状态：A 已上机验证（真实 Key 完成/流式/停止/旋转，2026-11-30）；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回（同日晚）；工具审批未开始
+状态：A 已上机验证（真实 Key 完成/流式/停止/旋转，2026-11-30）；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回（同日晚）；工具审批、断网重连未开始；B 仍仅 loopback + `adb reverse`，跨网络需局域网/TLS/明文白名单
 
 - A 直连：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:1-241`，`https://api.deepseek.com/chat/completions`，`model=deepseek-chat`，`stream=true`；OkHttp connect 10s / read 5min / write 30s；SSE `choices[0].delta.content`，`[DONE]` 完成；401/403 AUTH、429 RATE_LIMIT、5xx SERVER、其余 4xx PROTOCOL、IO/超时 NETWORK；`EventSource.cancel()`。
 - 上机：假 Key `sk-test-a` -> `tv_status` 显示 `API Key 无效或无权限`；系统代理指向黑洞 `10.255.255.1:8080` 时请求停在 `连接中`，点“停止” -> `已停止`；恢复网络后再次 401；横竖屏旋转消息不重复、不崩。
@@ -95,7 +95,7 @@
 
 ## 7. A/B 路线与 A 验证线
 
-状态：A 已上机验证（假 Key 401、真实 Key 完成/停止/旋转）；B 首次读写/停止/入口按钮/旋转/切换会话/杀 App 重开历史接回已验证，工具审批未开始
+状态：A 已上机验证（假 Key 401、真实 Key 完成/停止/旋转）；B 首次读写/停止/入口按钮/旋转/切换会话/杀 App 重开历史接回已验证，工具审批、局域网/TLS、断网重连未开始
 
 - 主线：B = DSH Host Client（共享网页端会话/工作区/工具审批）；A = 直连 DeepSeek 的调试与验证线。
 - 共用底座：`ChatTransport` / `ChatUiState` / `ChatViewModel`；A/B 只换 transport，UI 与状态机不写死 DeepSeek 字段。
@@ -103,4 +103,15 @@
 - B：`/connect?token=...` 换签名 Cookie -> `/api/remote.mux` WebSocket -> `session/list/follow/create/prompt/cancel`；不落 DeepSeek Key；开发期 `adb reverse tcp:3080 tcp:3080`。手机入口：`BHostStore` + `showHostDialog()`，状态行 `B · <title>`。
 - B 协议实测：`session/list` 用 `args._request`，`session/create/prompt/follow` 用 `args.request`；`session/follow` 帧 `snapshot`/`event`/`assistant-stream`；`assistant-stream.frame.type=chunk` 的 `text-chunks.texts[]` 拼增量，`turn/end` 且 `reason.kind=completed` 完成；`maxMessages=1` 仍可能 3 条 message-aligned record。
 - 证据：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:1-241`、`app/src/main/java/com/czz/dsh_app/net/DshHostClient.java:1-361`、`app/src/main/java/com/czz/dsh_app/net/DshHostTransport.java:1-486`、`app/src/main/java/com/czz/dsh_app/chat/ChatTransport.java:1-39`、`dsh-mobile-开发计划.md` §3.1/§5.1/§7。
-- 状态：A 的假 Key 401、真实 Key 完成态、流式中途停止、旋转已验证；B 首次 `hello` 完成、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回已验证；工具审批未开始。
+- 状态：A 的假 Key 401、真实 Key 完成态、流式中途停止、旋转已验证；B 首次 `hello` 完成、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回已验证；工具审批、局域网/TLS、断网重连未开始。
+
+### 架构语义与换主机边界（2026-11-30 确认）
+
+- B = Host 为主：手机会话、模型选择、agent preset、工作目录、工具/插件、权限都在 Host；手机只发 `session/prompt`、收 `session/follow` 事件并渲染，不做本地工具调用。证据：`app/src/main/java/com/czz/dsh_app/net/DshHostTransport.java:25-28`、`:272`。
+- A = 裸 API 客户端：只发 `model=deepseek-chat` + `stream=true` + `messages`，没有 Host 会话/工具/插件/工作区；不是 DeepSeek 网页版。证据：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:176-195`。
+- 缓存/插件：会话上下文、工具结果、工作区状态在 Host；是否命中模型侧 prompt cache 由 Host 请求决定；手机本地消息只是显示副本。
+- 运行时选择：`MainActivity.initData()` 用 `hostMode = hostStore.isReady()`；`createTransport()` 在 `hostMode` 为 true 时返回 `DshHostTransport`，否则返回 `DeepSeekDirectTransport`；没有显式 A/B 开关，B 配置存在即优先，且 B 连不上不会自动回退 A。证据：`app/src/main/java/com/czz/dsh_app/activity/MainActivity.java:70`、`:81-88`。
+- 换主机流程（当前可用，单套配置）：`DSH Host` -> 清除 B 配置 -> 填新 Host/Token -> 加载会话 -> 选会话 -> 启用 B。清除后 `hostMode=false`，保存后 `hostMode=true` 并 `recreate()`。证据：`MainActivity.java:294-318`。
+- 换主机注意：只改 Host/Token 不重新加载并选会话，会把旧 `pendingSessionId` 存到新 Host；Token 是 `dsh web` 进程级，重启即失效。
+- 当前跨机限制：`network_security_config.xml` 只放行 `127.0.0.1`/`localhost` 明文；B 仍依赖 `adb reverse`，换到家里/公司网络前需局域网可达 + 明文白名单或 TLS。
+- 当前未做：工具调用显示/审批、网络中断续接、多主机 profile 一键切换、完整历史分页（当前 `loadHistory()` 只取 `maxMessages=20`）。
