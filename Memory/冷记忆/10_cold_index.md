@@ -9,6 +9,8 @@
 |---|---|---|---|
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
 | 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘、不顺手重构 |
+| 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` | §7 加载会话缺少方法级重入保护 | `loadSessions()` 只有按钮禁用，无方法级闸门；加载中启用 B 会用旧会话 |
+| 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | 结构优化（未排期） | 三个 dialog 内联，拆 Host/API Key/会话选择器，目标 200-250 行 |
 | 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 当前仅 loopback + adb reverse，跨网络前必须补可达与明文/TLS |
 | 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
 | 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |

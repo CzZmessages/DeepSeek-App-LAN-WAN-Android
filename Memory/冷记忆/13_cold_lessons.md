@@ -3,6 +3,13 @@
 > 每条四行：触发 / 判据 / 本例核对结果 / 适用范围；新条目插在最前面。
 > 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。
 
+## 7. 加载会话缺少方法级重入保护
+
+- 触发：用户快速连点“加载会话”、加载中点击“启用 B”、或代码/无障碍重复触发 `loadSessions()`。
+- 判据：`loadSessions()` 只在 `MainActivity.java:329` 做 `loadButton.setEnabled(false)`，成功/失败在 `:336`、`:342` 恢复；没有 `AtomicBoolean`/`isLoading` 方法级闸门，`performClick()` 也不受 `setEnabled(false)` 拦截；对话框 positive 按钮 `:294-311` 在加载期间仍可点，会把旧 `pendingSessionId` 存到新 Host。
+- 本例核对结果：2026-11-30 代码审查发现；正常手指连点会被按钮禁用挡住，但方法重入和“加载中启用 B”未处理。状态：未验证（审查发现，未修复）。
+- 适用范围：所有“按钮触发后台加载 + 对话框确认”的入口；修复时同时加 `AtomicBoolean` 守卫、加载中禁用确认按钮、UI 回调前判断 `isFinishing()/isDestroyed()`。
+
 ## 6. 切换 B 会话必须清 ViewModelStore
 
 - 触发：在 Host 对话框切换会话后，状态行标题已变但消息列表仍是上一个会话。
