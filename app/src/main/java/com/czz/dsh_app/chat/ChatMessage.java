@@ -9,7 +9,8 @@ public final class ChatMessage {
 
     public enum Role {
         USER,
-        ASSISTANT
+        ASSISTANT,
+        TOOL
     }
 
     private final String id;

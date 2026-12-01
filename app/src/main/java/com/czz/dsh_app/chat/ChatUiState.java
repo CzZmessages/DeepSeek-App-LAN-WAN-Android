@@ -23,18 +23,29 @@ public final class ChatUiState {
     private final String activeRequestId;
     private final String sessionId;
     private final ChatError error;
+    private final ApprovalRequest pendingApproval;
 
     public ChatUiState(Status status,
                        List<ChatMessage> messages,
                        String activeRequestId,
                        String sessionId,
                        ChatError error) {
+        this(status, messages, activeRequestId, sessionId, error, null);
+    }
+
+    public ChatUiState(Status status,
+                       List<ChatMessage> messages,
+                       String activeRequestId,
+                       String sessionId,
+                       ChatError error,
+                       ApprovalRequest pendingApproval) {
         this.status = status;
         this.messages = Collections.unmodifiableList(
                 new ArrayList<>(messages == null ? Collections.emptyList() : messages));
         this.activeRequestId = activeRequestId;
         this.sessionId = sessionId;
         this.error = error;
+        this.pendingApproval = pendingApproval;
     }
 
     public static ChatUiState idle() {
@@ -61,12 +72,24 @@ public final class ChatUiState {
         return error;
     }
 
+    public ApprovalRequest getPendingApproval() {
+        return pendingApproval;
+    }
+
+    public boolean hasPendingApproval() {
+        return pendingApproval != null;
+    }
+
+    public boolean canAnswerApproval() {
+        return pendingApproval != null;
+    }
+
     public boolean isBusy() {
         return status == Status.CONNECTING || status == Status.STREAMING;
     }
 
     public boolean canSend() {
-        return !isBusy();
+        return !isBusy() && pendingApproval == null;
     }
 
     public boolean canCancel() {
@@ -74,22 +97,35 @@ public final class ChatUiState {
     }
 
     public ChatUiState withStatus(Status nextStatus) {
-        return new ChatUiState(nextStatus, messages, activeRequestId, sessionId, error);
+        return new ChatUiState(nextStatus, messages, activeRequestId, sessionId, error,
+                pendingApproval);
     }
 
     public ChatUiState withMessages(List<ChatMessage> nextMessages) {
-        return new ChatUiState(status, nextMessages, activeRequestId, sessionId, error);
+        return new ChatUiState(status, nextMessages, activeRequestId, sessionId, error,
+                pendingApproval);
     }
 
     public ChatUiState withActiveRequestId(String nextRequestId) {
-        return new ChatUiState(status, messages, nextRequestId, sessionId, error);
+        return new ChatUiState(status, messages, nextRequestId, sessionId, error,
+                pendingApproval);
     }
 
     public ChatUiState withSessionId(String nextSessionId) {
-        return new ChatUiState(status, messages, activeRequestId, nextSessionId, error);
+        return new ChatUiState(status, messages, activeRequestId, nextSessionId, error,
+                pendingApproval);
     }
 
     public ChatUiState withError(ChatError nextError) {
-        return new ChatUiState(Status.ERROR, messages, activeRequestId, sessionId, nextError);
+        return new ChatUiState(Status.ERROR, messages, activeRequestId, sessionId, nextError,
+                null);
+    }
+
+    public ChatUiState withApproval(ApprovalRequest request) {
+        return new ChatUiState(status, messages, activeRequestId, sessionId, error, request);
+    }
+
+    public ChatUiState withoutApproval() {
+        return new ChatUiState(status, messages, activeRequestId, sessionId, error, null);
     }
 }

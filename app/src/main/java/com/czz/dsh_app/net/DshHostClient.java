@@ -37,6 +37,7 @@ public final class DshHostClient implements Closeable {
     private final HttpUrl baseUrl;
     private final String token;
     private String cookie;
+    private String interactions;
 
     public DshHostClient(String baseUrl, String token) {
         this.baseUrl = HttpUrl.get(requireTrailingSlash(baseUrl));
@@ -49,15 +50,34 @@ public final class DshHostClient implements Closeable {
                 .build();
     }
 
-    /** Exchanges the launch token for the API Cookie, once per client. */
+    /** Ensures an API Cookie exists; does not downgrade an existing {@code answer} peer. */
     public synchronized void connect() throws IOException {
-        if (cookie != null) {
+        if (cookie == null) {
+            exchange("none");
+        }
+    }
+
+    /**
+     * Exchanges the launch token for the API Cookie with an explicit interaction mode.
+     * {@code answer} is required for Remote Event waterfalls such as approval/request.
+     */
+    public synchronized void connect(String interactions) throws IOException {
+        if (cookie != null && interactions.equals(this.interactions)) {
             return;
         }
+        if (cookie != null) {
+            // A peer's interaction set is fixed at /connect time; re-exchange when it changes.
+            cookie = null;
+            this.interactions = null;
+        }
+        exchange(interactions);
+    }
+
+    private void exchange(String interactions) throws IOException {
         HttpUrl url = baseUrl.newBuilder()
                 .addPathSegment("connect")
                 .addQueryParameter("token", token)
-                .addQueryParameter("interactions", "none")
+                .addQueryParameter("interactions", interactions)
                 .build();
         Request request = new Request.Builder().url(url).get().build();
         try (Response response = http.newCall(request).execute()) {
@@ -66,6 +86,7 @@ public final class DshHostClient implements Closeable {
                 throw new IOException("DSH /connect failed: HTTP " + response.code());
             }
             cookie = setCookie.split(";", 2)[0];
+            this.interactions = interactions;
         }
     }
 
@@ -135,6 +156,45 @@ public final class DshHostClient implements Closeable {
         okValue(callRemote("session/cancel", "request", request), "session/cancel");
     }
 
+    /** Switches one live Session to a permission preset (for example {@code workspace-write}). */
+    public String setPermissionPreset(String sessionId, String preset) throws IOException {
+        JsonObject request = new JsonObject();
+        request.addProperty("sessionId", sessionId);
+        request.addProperty("preset", preset);
+        JsonObject value = okValue(
+                callRemote("permissionPresets/set", "request", request), "permissionPresets/set");
+        return value.has("currentValue") ? value.get("currentValue").getAsString() : "";
+    }
+
+    /**
+     * Answers one forwarded approval waterfall. {@code value} is an approval outcome such as
+     * {@code allowed-once} or {@code rejected}.
+     */
+    public void answerApproval(String clientId, String eventId, String value) throws IOException {
+        JsonObject outcome = new JsonObject();
+        outcome.addProperty("kind", "result");
+        outcome.addProperty("value", value);
+
+        JsonObject args = new JsonObject();
+        args.addProperty("clientId", clientId);
+        args.addProperty("eventId", eventId);
+        args.add("outcome", outcome);
+
+        JsonObject payload = new JsonObject();
+        payload.add("args", args);
+
+        JsonObject message = new JsonObject();
+        message.addProperty("type", "client-request");
+        message.addProperty("rpcId", UUID.randomUUID().toString());
+        message.addProperty("method", "$events/result");
+        message.add("payload", payload);
+        JsonObject root = postApi("$events/result", message);
+        JsonObject result = root.getAsJsonObject("result");
+        if (result == null || !result.has("ok") || !result.get("ok").getAsBoolean()) {
+            throw new IOException("DSH $events/result rejected: " + root);
+        }
+    }
+
     /** Opens the long-lived mux socket. One socket is allowed per API Peer. */
     public WebSocket openMux(WebSocketListener listener) throws IOException {
         connect();
@@ -148,6 +208,7 @@ public final class DshHostClient implements Closeable {
     /** The API Peer (and its Cookie) dies with the mux socket, so a later send must reconnect. */
     public synchronized void invalidateSession() {
         cookie = null;
+        interactions = null;
     }
 
     /** Opens one bounded {@code session/follow}, returns its snapshot, then cancels the socket. */
@@ -285,6 +346,19 @@ public final class DshHostClient implements Closeable {
                 ? "wss://" + url.substring("https://".length())
                 : "ws://" + url.substring("http://".length());
         return ws + "api/remote.mux";
+    }
+
+    /** Opens the Gateway forwarded-event logical stream on an existing mux socket. */
+    public static JsonObject eventStreamOpenFrame(String streamId) {
+        JsonObject payload = new JsonObject();
+        payload.add("args", new JsonObject());
+
+        JsonObject frame = new JsonObject();
+        frame.addProperty("type", "open");
+        frame.addProperty("streamId", streamId);
+        frame.addProperty("endpoint", "$events");
+        frame.add("payload", payload);
+        return frame;
     }
 
     public static JsonObject followOpenFrame(String streamId, String sessionId, int maxMessages) {

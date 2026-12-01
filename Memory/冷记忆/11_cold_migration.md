@@ -1,24 +1,26 @@
 # 11 冷记忆 - 重构与改动台账
 
 > 读法：先看 §0 分节目录，按需跳节；本文件不整本读。
-> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-11-30。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-01。
 
 ## 0. 分节目录
 
 | § | 标题 | 起始行 |
 |---|---|---|
-| §1 | 工程基线 | 19 |
-| §2 | 改动台账 | 35 |
-| §3 | 依赖与构建配置 | 53 |
-| §4 | 网络与传输层（预留） | 63 |
-| §5 | 数据库与资源 | 79 |
-| §6 | 文档修订 | 88 |
-| §7 | A/B 路线与 A 验证线 | 97 |
-| §8 | 协作节奏 | 120 |
+| §1 | 工程基线 | 21 |
+| §2 | 改动台账 | 37 |
+| §3 | 依赖与构建配置 | 57 |
+| §4 | 网络与传输层（预留） | 67 |
+| §5 | 数据库与资源 | 83 |
+| §6 | 文档修订 | 92 |
+| §7 | A/B 路线与 A 验证线 | 101 |
+| §8 | 协作节奏 | 124 |
+| §9 | 工具审批协议侦察 | 134 |
+| §10 | 工具调用展示（tool/call） | 155 |
 
 ## 1. 工程基线
 
-状态：已上机验证（2026-11-30 构建、装机；验收设备固定为 PLR-AL30 / Android 12 / API 31，用户主力机；工作机 M2010J19SC 暂不使用；A 真实 Key 联调通过；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话与杀 App 重开历史接回；工具审批、局域网/TLS、断网重连未开始）
+状态：已上机验证（2026-12-01 构建、装机；验收设备固定为 PLR-AL30 / Android 12 / API 31，用户主力机；工作机 M2010J19SC 暂不使用；A 真实 Key 联调通过；B 已打通首次会话读写、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回、工具审批 allow/reject 与 tool/call 展示；局域网/TLS、断网重连未开始）
 
 | 项 | 值 | 证据 |
 |---|---|---|
@@ -36,6 +38,8 @@
 
 | 日期 | 文件 | 行数变化 | 改了什么（为什么） | 回退方法 |
 |---|---|---|---|---|
+| 2026-12-01 | `chat/ApprovalRequest.java`、`chat/ApprovalDecision.java`、`chat/ChatTransport.java`、`chat/ChatUiState.java`、`chat/ChatViewModel.java`、`net/DshHostClient.java`、`net/DshHostTransport.java`、`activity/MainActivity.java`、`res/layout/activity_main.xml`、`res/values/strings.xml`、`test/net/DshApprovalProbeTest.java`、`test/net/DshHostTransportApprovalTest.java` | 新增约 600 行 | B 工具审批：`interactions=answer` + `$events` waterfall、单 pending 审批、`ChatTransport.onApproval/answerApproval`、审批卡片与允许/拒绝；A 无审批回调；真机 allow/reject/旋转通过（Why：硬验收要求工具审批） | 删除新增审批类与卡片布局/文案；`git checkout --` 上述已跟踪文件；回退到无审批 transport |
+| 2026-12-01 | `chat/ChatMessage.java`、`chat/ChatTransport.java`、`chat/ChatViewModel.java`、`net/DshHostTransport.java`、`ui/MessageAdapter.java`、`res/values/strings.xml` | 约 +180 行 | B `tool/call`/`tool/result` 展示：`Role.TOOL`、`onToolCall/onToolResult`、`callId -> ToolInfo`、工具消息插在空 assistant 占位前、`MessageAdapter` 显示“工具”与参数/结果；`testOrder` 真机验证（Why：审批卡片之外，工具调用需要可见） | `git checkout --` 上述已跟踪文件；删除新增 `Role.TOOL` 使用点，恢复审批前版本 |
 | 2026-11-30 | `net/DshFollowSnapshot.java`、`net/DshHostTransport.java`、`chat/ChatTransport.java`、`chat/ChatViewModel.java`、`activity/MainActivity.java` | 约 +140 行 | B 历史接回：`DshFollowSnapshot` 暴露 `raw`，`DshHostTransport.loadHistory()` 用 `followOnce(maxMessages=20)` 解析 `records[]` 的 `user/message`/`assistant/message` 文本；`ChatTransport.loadHistory()` 默认空实现（A 不受影响）；`ChatViewModel` 构造时加载；切换 B 会话前 `resetChatState()` 清 `ViewModelStore`，避免 `recreate()` 复用旧 ViewModel/transport（Why：切换会话、杀 App 重开要看到该会话历史） | `git checkout --` 上述已跟踪文件；新增的两个 B 文件回退即删；整体回退可恢复 B spike 前版本 |
 | 2026-11-30 | `net/DshHostClient.java`（361 行）、`DshSessionSummary.java`（32）、`DshFollowSnapshot.java`（35）、`net/DshHostTransport.java`（397）、`config/BHostStore.java`（70）、`res/xml/network_security_config.xml`（8）、`res/layout/activity_main.xml`（137）、`activity/MainActivity.java`（392）、`values/strings.xml`、`test/net/DshHostClientTest.java`（49）、`test/net/DshHostTransportTest.java`（74） | 新增约 1,200 行；`MainActivity` 210 -> 392 | B spike：`/connect` 换 Cookie -> `/api/remote.mux` -> `session/list/follow/create/prompt/cancel`；消费 DSH `text-chunks`/`turn/end`；手机 B 配置（Host/Token/会话选择）与 `B · <title>` 状态；只放行 `127.0.0.1`/`localhost` 明文（Why：B 是验收主线，A 只做验证线） | 删除新增 B 类、`config/BHostStore.java`、`res/xml/network_security_config.xml`；`git checkout -- MainActivity.java activity_main.xml strings.xml AndroidManifest.xml` |
 | 2026-11-30 | `net/DshHostClient.java:253-265`、`net/DshHostTransport.java:313-331` | +9/-2 | 修复 B 停止竞态：`postApi` 在 `synchronized` 内取 Cookie 快照，缺 Cookie 抛 `IOException`；`cancel` 捕获 `RuntimeException`；避免 `Request.Builder.header(null)` NPE（Why：cancel 与 finish/invalidateSession 并发，2026-11-30 实测 `FATAL EXCEPTION: dsh-host-transport`） | `git checkout --` 两个文件（会回到崩溃版本，不建议） |
@@ -96,7 +100,7 @@
 
 ## 7. A/B 路线与 A 验证线
 
-状态：A 已上机验证（假 Key 401、真实 Key 完成/停止/旋转）；B 首次读写/停止/入口按钮/旋转/切换会话/杀 App 重开历史接回已验证，工具审批、局域网/TLS、断网重连未开始
+状态：A 已上机验证（假 Key 401、真实 Key 完成/停止/旋转）；B 首次读写/停止/入口按钮/旋转/切换会话/杀 App 重开历史接回已验证，工具审批已接入；局域网/TLS、断网重连未开始
 
 - 主线：B = DSH Host Client（共享网页端会话/工作区/工具审批）；A = 直连 DeepSeek 的调试与验证线。
 - 共用底座：`ChatTransport` / `ChatUiState` / `ChatViewModel`；A/B 只换 transport，UI 与状态机不写死 DeepSeek 字段。
@@ -104,7 +108,7 @@
 - B：`/connect?token=...` 换签名 Cookie -> `/api/remote.mux` WebSocket -> `session/list/follow/create/prompt/cancel`；不落 DeepSeek Key；开发期 `adb reverse tcp:3080 tcp:3080`。手机入口：`BHostStore` + `showHostDialog()`，状态行 `B · <title>`。
 - B 协议实测：`session/list` 用 `args._request`，`session/create/prompt/follow` 用 `args.request`；`session/follow` 帧 `snapshot`/`event`/`assistant-stream`；`assistant-stream.frame.type=chunk` 的 `text-chunks.texts[]` 拼增量，`turn/end` 且 `reason.kind=completed` 完成；`maxMessages=1` 仍可能 3 条 message-aligned record。
 - 证据：`app/src/main/java/com/czz/dsh_app/net/DeepSeekDirectTransport.java:1-241`、`app/src/main/java/com/czz/dsh_app/net/DshHostClient.java:1-361`、`app/src/main/java/com/czz/dsh_app/net/DshHostTransport.java:1-486`、`app/src/main/java/com/czz/dsh_app/chat/ChatTransport.java:1-39`、`dsh-mobile-开发计划.md` §3.1/§5.1/§7。
-- 状态：A 的假 Key 401、真实 Key 完成态、流式中途停止、旋转已验证；B 首次 `hello` 完成、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回已验证；工具审批、局域网/TLS、断网重连未开始。
+- 状态：A 的假 Key 401、真实 Key 完成态、流式中途停止、旋转已验证；B 首次 `hello` 完成、停止、入口按钮、旋转、切换会话、杀 App 重开历史接回已验证；工具审批协议已侦察，transport allow/reject 与正式审批卡片已接入并在真机验证 allow/reject/旋转（2026-12-01）；B 的 `tool/call`/`tool/result` 已在真机显示为“工具”消息（2026-12-01）；局域网/TLS、断网重连未做。
 
 ### 架构语义与换主机边界（2026-11-30 确认）
 
@@ -115,7 +119,7 @@
 - 换主机流程（当前可用，单套配置）：`DSH Host` -> 清除 B 配置 -> 填新 Host/Token -> 加载会话 -> 选会话 -> 启用 B。清除后 `hostMode=false`，保存后 `hostMode=true` 并 `recreate()`。证据：`MainActivity.java:294-318`。
 - 换主机注意：只改 Host/Token 不重新加载并选会话，会把旧 `pendingSessionId` 存到新 Host；Token 是 `dsh web` 进程级，重启即失效。
 - 当前跨机限制：`network_security_config.xml` 只放行 `127.0.0.1`/`localhost` 明文；B 仍依赖 `adb reverse`，换到家里/公司网络前需局域网可达 + 明文白名单或 TLS。
-- 当前未做：工具调用显示/审批、网络中断续接、多主机 profile 一键切换、完整历史分页（当前 `loadHistory()` 只取 `maxMessages=20`）。
+- 当前未做：工具调用参数/结果展示（待做）、网络中断续接、多主机 profile 一键切换、完整历史分页（当前 `loadHistory()` 只取 `maxMessages=20`）。
 
 ## 8. 协作节奏
 
@@ -126,3 +130,36 @@
 - 先侦察再实现：协议、事件形状没弄清之前，不猜着写 UI。
 - 每步完成就停，等用户验证或回话，不自动接着做下一步。
 - 不顺手重构，不提前做后面的功能；发现依赖或坑先停下来讲清楚。
+
+## 9. 工具审批协议侦察
+
+状态：协议已打通；正式审批卡片已接入，A 无审批回调，B 收到 `approval/request` 显示卡片，允许/拒绝都真机验证（2026-12-01）；无持久授权。
+
+- 审批是 Agent-scoped Remote Event **waterfall**，不是 `session/control` 的普通 RPC。`ctx.approval.request` 必须在 open turn 内调用；结果闭集 `allowed-once|rejected|cancelled|unavailable`，只有 `allowed-once` 放行，其余 fail closed。证据：`docs/subsystems/approval.md:21-29`。
+- 客户端必须用 `/connect?token=...&interactions=answer` 换 Cookie；`interactions=none` 收不到 `approval/request`（`remote.$on` 会抛 `interactions=answer`）。证据：`packages/api/gateway/tests/authenticated-node.client.spec.ts:41`。
+- 审批走 mux 上的独立逻辑流 `$events`：`{"type":"open","streamId":"...","endpoint":"$events","payload":{"args":{}}}`；首帧 `ready` 带 `clientId` 与 `host.home`。
+- 下行审批帧：`{"type":"item","streamId":"...","value":{"type":"waterfall","event":"approval/request","eventId":"...","agentId":"...","request":{...}}}`；`request` 不含 `agent`/`signal`，只带 `toolName`、可选 `callId`、`reason`、`displayReason`，**不含工具参数**。
+- 回传：`POST /api/$events/result`，body `{"type":"client-request","rpcId":"...","method":"$events/result","payload":{"args":{"clientId":"...","eventId":"...","outcome":{"kind":"result","value":"allowed-once"}}}}`；拒绝用 `value:"rejected"`，委托 Host 原链用 `{kind:"next"}`。
+- 工具参数从 `session/follow` 的 `tool/call` 事件取，按 `callId` 关联；不要把 `approval/request` 当 tool call。
+- 只有一次性授权，没有 always allow；pending 是进程内状态，重连不重放；`ask` 无 answerer 即 `unavailable`，`never` 在 waterfall 之前直接 `rejected`。
+- 触发路径：`workspace-write` 预设 + 工具升级；`pwsh` 的 `sandbox_permissions` + `justification` 会走 `ctx.approval`（`packages/shell/tool-pwsh/src/index.ts:274-293`、`:551-552`）。`permissionPresets/set` 的请求是 `{sessionId,preset}`；`workspace-write` 通常 `ask`，`danger-full-access` 为 `never`。
+- 2026-12-01 live 探针：`DshHostClient` 新增 `setPermissionPreset()`/`answerApproval()`；临时 `app/src/test/java/com/czz/dsh_app/net/DshApprovalLiveTest.java` 在 `DSH_TOKEN` 存在时创建隔离会话、切 `workspace-write`、让 pwsh 请求升级；收到 `approval eventId=a421b7e6-eb4d-4c05-b8c2-29d183dea527 toolName=pwsh callId=call_00_JYbQU8oYIb4kWtdlV1yT6588 reason=escalate sandbox to danger-full-access: approval probe`，回 `allowed-once` 被接受。会话 `session-263b4cff-a5c2-4d23-94e6-ba2398a3fd9d`。第二次跑在 `answerApproval()` 校验 `$events/result.result.ok` 后仍 `tests=1 skipped=0 failures=0`（会话 `session-afad566f-00cc-4951-841c-a040ae661a98`），确认回传 HTTP 成功且 RPC 成功。
+- 2026-12-01 App B transport 接入：`DshHostTransport` 每轮 `connect("answer")`，在同一 mux 上同时开 `session/follow` 与 `$events`；`$events ready` 存 `clientId`；`waterfall` 解析为 `ApprovalRequest` 后回调 `Listener.onApproval`，不再自动放行。`answerApproval(eventId, decision)` 回 `allowed-once`/`rejected`；同一时刻只接受一个 pending approval。
+- 2026-12-01 审批卡片：`ChatTransport` 增加 `Listener.onApproval` 与 `answerApproval` 默认方法；`ApprovalRequest`/`ApprovalDecision` 新模型；`ChatUiState.pendingApproval`/`canAnswerApproval`；`ChatViewModel.answerApproval` 清卡并回传；`MainActivity` 在消息列表与输入框之间显示“工具 + displayReason + 拒绝/允许一次”，A 直连不显示。布局踩坑：卡片同时加 top/bottom 约束且 wrap_content 会横跨整个可用高度并把 RecyclerView 压成 0；只保留 bottom_toTopOf(input_row) 后正常。
+- 2026-12-01 真机验收：allow 卡片 -> `approval-ok`、`tv_status=完成`；reject 卡片 -> 工具未执行（目标文件未创建）、turn 正常收束；卡片显示时旋转不丢。集成测试 `DshHostTransportApprovalTest` 改为由 Listener 回传 `ALLOW_ONCE`/`REJECT`（不再依赖临时闸门），`tests=2 skipped=0 failures=0`。
+- 踩坑：`displayReason` 是本地化对象（`{"en":...,"zh":...}`），不是字符串；直接 `getAsString()` 抛 `UnsupportedOperationException: JsonObject`。解析时要取 `zh`/`en`。证据：`DshHostTransport.stringField()`。
+- 本地 JVM 测试不能直接调 `android.util.Log`；`debug()` 先 `System.out.println`，再 try/catch `Log.i`，否则单测报 `Method i in android.util.Log not mocked`。
+- 未做：审批历史、always allow、多审批队列；这些不是本次最小卡片范围。
+- 证据：`packages/api/gateway/src/stream-protocol.ts:7-16`、`:33-71`、`:234-315`；`packages/api/gateway/src/client/remote-events.ts:132-136`、`:265-314`；`packages/client/ui-approval/src/client/index.ts:107-109`；`packages/api/remotes/src/remote-events.ts:29`。
+
+## 10. 工具调用展示（tool/call）
+
+状态：2026-12-01 已在 `testOrder` 真机验证；B 显示“工具”消息，A 不显示；历史消息里的工具调用尚未回填。
+
+- 事件顺序：`assistant/message`（content 含 `tool-call`）-> `tool/call` -> `job/registered` -> `job/settled` -> `tool/result` -> `step/end` -> 下一步 `assistant/message` -> `turn/end`。
+- `tool/call.data`：`callId`、`name`、`arguments`（JSON 字符串，如 `{"command":"Get-Date","description":"..."}`）。
+- `tool/result.data.message`：`toolCallId`、`source.callId`、`content[].text`、`isError`；`data.meta.cwd`、`sourceEventSeqs` 可留作调试。
+- 实现：`ChatMessage.Role.TOOL`；`ChatTransport.Listener.onToolCall/onToolResult` 默认空实现；`ChatViewModel` 维护 `callId -> ToolInfo(name,arguments)`，工具消息以 `streaming=false` 插入；若最后一条 assistant 还是空占位，工具消息插在它前面，保证“工具 -> 最终回答”的顺序；`onDelta` 从后往前找最后一条 ASSISTANT，不假设最后一条是 assistant；`finish` 只收尾最后一条 ASSISTANT。
+- 展示：`MessageAdapter` 对 TOOL 显示 `message_tool`（“工具”）；内容形如 `pwsh · 成功\n参数：Get-Date\n结果：...`；运行中为 `pwsh · 运行中`。
+- 未做：历史 snapshot 里的 `tool/call` 回填、失败/多工具并发状态、`job/settled` 细状态、工具参数完整查看。
+- 证据：`app/src/main/java/com/czz/dsh_app/chat/ChatMessage.java`、`ChatTransport.java`、`ChatViewModel.java`、`app/src/main/java/com/czz/dsh_app/net/DshHostTransport.java`、`app/src/main/java/com/czz/dsh_app/ui/MessageAdapter.java`。

@@ -3,6 +3,41 @@
 > 每条四行：触发 / 判据 / 本例核对结果 / 适用范围；新条目插在最前面。
 > 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。
 
+## 12. 工具消息要插在空 assistant 占位之前
+
+- 触发：工具调用卡片出现在最终回答之后，顺序变成“回答 -> 工具”，与真实事件顺序（tool/call -> tool/result -> 最终回答）相反。
+- 判据：发送时先插入一条空的 assistant 占位；`onToolCall` 若直接 append，工具消息会排在占位之后，后续 text delta 又追加到占位，最终仍是“回答 -> 工具”。应在最后一条 assistant 内容为空时把工具消息插到它前面，保证“工具 -> 最终回答”；有前置文字时才 append。
+- 本例核对结果：2026-12-01 `testOrder` 发 `Get-Date`，修复前 `toolcall-done` 在“工具”卡片上方；改为插到空 assistant 前，修复后顺序为“你 -> 工具（pwsh · 成功）-> DeepSeek（toolcall-done）”。状态：已上机验证。
+- 适用范围：所有把 tool call 合并进单一 assistant 气泡的 UI；如果要支持“文字 -> 工具 -> 文字”的多段顺序，需要按 step 拆 assistant 消息。
+
+## 11. 审批卡片同时加 top/bottom 约束会压扁消息列表
+
+- 触发：审批卡片放在 RecyclerView 与输入框之间，显示时消息列表消失/高度为 0，或卡片横跨到标题区。
+- 判据：`MaterialCardView` 若 `layout_height=wrap_content` 且同时 `top_toBottomOf` + `bottom_toTopOf`，会被拉伸到整段可用高度；与上方 `tv_streaming.bottom_toTopOf` 形成链后，RecyclerView 被压成 0。只保留 `bottom_toTopOf="@id/input_row"`，让高度由内容决定，顶部约束去掉。
+- 本例核对结果：2026-12-01 首次卡片出现在标题下方且消息全空；去掉 `app:layout_constraintTop_toBottomOf` 后卡片贴在输入框上方，历史消息恢复。状态：已上机验证。
+- 适用范围：所有“底部固定、内容自适应”的卡片/面板；不要为了定位同时加两端约束。
+
+## 8. 工具审批走 Remote Event waterfall，不是 session/control
+
+- 触发：要实现工具审批、收不到 `approval/request`、`remote.$on` 抛 `interactions=answer`、或把审批当普通 RPC。
+- 判据：审批是 Agent-scoped Remote Event **waterfall**；`/connect` 必须 `interactions=answer`；mux 上开 `$events` 逻辑流，首帧 `ready.clientId`；下行 `waterfall.event=approval/request` 带 `eventId/agentId/request`；回传 `POST /api/$events/result`，outcome `{kind:"result",value:"allowed-once"|"rejected"}`。`request` 只有 `toolName/callId/reason/displayReason`，工具参数在 `session/follow` 的 `tool/call` 里。
+- 本例核对结果：2026-12-01 用 `DshApprovalLiveTest`（`DSH_TOKEN` 存在才跑）创建隔离会话、切 `workspace-write`、让 pwsh 请求升级；收到 `approval eventId=a421b7e6-eb4d-4c05-b8c2-29d183dea527 toolName=pwsh callId=call_00_JYbQU8oYIb4kWtdlV1yT6588 reason=escalate sandbox to danger-full-access: approval probe`，回 `allowed-once` 被接受；会话 `session-263b4cff-a5c2-4d23-94e6-ba2398a3fd9d`。状态：已上机验证。
+- 适用范围：所有 B 审批/冲突/用户问题 waterfall；A 直连不涉及；App B transport 已接入 `interactions=answer` + `$events`，allow/reject 与审批卡片已上机验证。
+
+## 10. 审批 rejected 是工具失败，不一定是 turn 失败
+
+- 触发：点了拒绝后，期待 turn 进入 ERROR/CANCELLED，或想用 `tv_status` 判断审批是否被拒。
+- 判据：`rejected` 只让被请求的那次工具调用失败，Host 会把拒绝结果交回模型，turn 仍可能以 `completed` 结束；不能用 `ChatError`/turn 终态反推审批结果。拒绝后的 UI 必须自己记录“已拒绝”，工具是否执行由 Host 保证。
+- 本例核对结果：2026-12-01 `DshHostTransportApprovalTest.rejectsThroughApprovalCallback` 对 `approval reject probe` 回 `rejected`，pwsh 的 marker 文件未创建，turn 正常收束；`tests=2 failures=0`。状态：已上机（Host 集成测试）验证。
+- 适用范围：所有审批拒绝/取消路径；审批 UI 必须显示决策，不要用 turn 状态代替。
+
+## 9. 审批 displayReason 是本地化对象
+
+- 触发：解析 `approval/request` 时 `getAsString()` 抛 `UnsupportedOperationException: JsonObject`，或状态行显示“解析 mux 帧失败: JsonObject”。
+- 判据：`request.reason` 是字符串；`request.displayReason` 是 `{en,zh,ja,es,...}` 对象。不能直接 `getAsString()`，要取 `zh`/`en`，否则整个 mux 帧解析失败、审批被丢弃。
+- 本例核对结果：2026-12-01 `DshHostTransport.stringField()` 改为先判 primitive、再取本地化 `zh`/`en`；真机 `approval probe` 收到 `displayReason=允许本次操作使用 danger-full-access 权限：approval probe`，回 `allowed-once`，最终 `approval-ok`。状态：已上机验证。
+- 适用范围：所有 Remote Event waterfall 的本地化字段；不要假设 `reason/displayReason` 同构。
+
 ## 7. 加载会话缺少方法级重入保护
 
 - 触发：用户快速连点“加载会话”、加载中点击“启用 B”、或代码/无障碍重复触发 `loadSessions()`。

@@ -8,8 +8,13 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -25,6 +30,7 @@ public final class ChatViewModel extends ViewModel {
     private final AtomicInteger generation = new AtomicInteger();
     private final MutableLiveData<ChatUiState> state =
             new MutableLiveData<>(ChatUiState.idle());
+    private final Map<String, ToolInfo> toolCalls = new HashMap<>();
 
     public ChatViewModel(ChatTransport transport) {
         this.transport = transport;
@@ -95,7 +101,12 @@ public final class ChatViewModel extends ViewModel {
 
         int requestGeneration = generation.incrementAndGet();
         String requestId = UUID.randomUUID().toString();
-        List<ChatMessage> requestMessages = new ArrayList<>(current.getMessages());
+        List<ChatMessage> requestMessages = new ArrayList<>();
+        for (ChatMessage message : current.getMessages()) {
+            if (message.getRole() != ChatMessage.Role.TOOL) {
+                requestMessages.add(message);
+            }
+        }
         requestMessages.add(new ChatMessage(ChatMessage.Role.USER, content, false));
         List<ChatMessage> messages = new ArrayList<>(requestMessages);
         messages.add(new ChatMessage(ChatMessage.Role.ASSISTANT, "", true));
@@ -117,12 +128,8 @@ public final class ChatViewModel extends ViewModel {
                         if (s == null) {
                             return;
                         }
-                        state.setValue(new ChatUiState(
-                                ChatUiState.Status.STREAMING,
-                                s.getMessages(),
-                                s.getActiveRequestId(),
-                                sessionId,
-                                null));
+                        state.setValue(s.withStatus(ChatUiState.Status.STREAMING)
+                                .withSessionId(sessionId));
                     });
                 }
 
@@ -137,17 +144,93 @@ public final class ChatViewModel extends ViewModel {
                             return;
                         }
                         List<ChatMessage> next = new ArrayList<>(s.getMessages());
-                        int last = next.size() - 1;
-                        if (last < 0 || next.get(last).getRole() != ChatMessage.Role.ASSISTANT) {
+                        int last = -1;
+                        for (int i = next.size() - 1; i >= 0; i--) {
+                            if (next.get(i).getRole() == ChatMessage.Role.ASSISTANT) {
+                                last = i;
+                                break;
+                            }
+                        }
+                        if (last < 0) {
                             return;
                         }
                         next.set(last, next.get(last).append(delta));
-                        state.setValue(new ChatUiState(
-                                ChatUiState.Status.STREAMING,
-                                next,
-                                s.getActiveRequestId(),
-                                s.getSessionId(),
-                                null));
+                        state.setValue(s.withMessages(next)
+                                .withStatus(ChatUiState.Status.STREAMING));
+                    });
+                }
+
+                @Override
+                public void onApproval(ApprovalRequest request) {
+                    if (request == null) {
+                        return;
+                    }
+                    runIfCurrent(requestGeneration, () -> {
+                        ChatUiState s = state.getValue();
+                        if (s == null) {
+                            return;
+                        }
+                        state.setValue(s.withApproval(request));
+                    });
+                }
+
+                @Override
+                public void onToolCall(String callId, String name, String arguments) {
+                    runIfCurrent(requestGeneration, () -> {
+                        ChatUiState s = state.getValue();
+                        if (s == null) {
+                            return;
+                        }
+                        String id = callId == null || callId.isEmpty()
+                                ? UUID.randomUUID().toString()
+                                : callId;
+                        String toolName = name == null || name.isEmpty() ? "tool" : name;
+                        toolCalls.put(id, new ToolInfo(toolName, arguments));
+                        List<ChatMessage> next = new ArrayList<>(s.getMessages());
+                        int insertAt = next.size();
+                        if (!next.isEmpty()) {
+                            ChatMessage last = next.get(next.size() - 1);
+                            if (last.getRole() == ChatMessage.Role.ASSISTANT
+                                    && last.getContent().isEmpty()) {
+                                insertAt = next.size() - 1;
+                            }
+                        }
+                        next.add(insertAt, new ChatMessage(id, ChatMessage.Role.TOOL,
+                                formatToolCall(toolName, arguments), false));
+                        state.setValue(s.withMessages(next)
+                                .withStatus(ChatUiState.Status.STREAMING));
+                    });
+                }
+
+                @Override
+                public void onToolResult(String callId, String text, boolean error) {
+                    runIfCurrent(requestGeneration, () -> {
+                        ChatUiState s = state.getValue();
+                        if (s == null) {
+                            return;
+                        }
+                        String id = callId == null ? "" : callId;
+                        ToolInfo info = toolCalls.remove(id);
+                        String toolName = info == null ? "tool" : info.name;
+                        String arguments = info == null ? "" : info.arguments;
+                        List<ChatMessage> next = new ArrayList<>(s.getMessages());
+                        int index = -1;
+                        for (int i = next.size() - 1; i >= 0; i--) {
+                            ChatMessage message = next.get(i);
+                            if (message.getRole() == ChatMessage.Role.TOOL
+                                    && message.getId().equals(id)) {
+                                index = i;
+                                break;
+                            }
+                        }
+                        ChatMessage result = new ChatMessage(id, ChatMessage.Role.TOOL,
+                                formatToolResult(toolName, arguments, text, error), false);
+                        if (index >= 0) {
+                            next.set(index, result);
+                        } else {
+                            next.add(result);
+                        }
+                        state.setValue(s.withMessages(next));
                     });
                 }
 
@@ -187,14 +270,92 @@ public final class ChatViewModel extends ViewModel {
         finish(ChatUiState.Status.CANCELLED, null);
     }
 
+    /**
+     * 回传当前待审批决定；UI 只在 {@link ChatUiState#canAnswerApproval()} 时调用。
+     */
+    public void answerApproval(ApprovalDecision decision) {
+        ChatUiState current = state.getValue();
+        if (current == null) {
+            return;
+        }
+        ApprovalRequest pending = current.getPendingApproval();
+        if (pending == null) {
+            return;
+        }
+        ApprovalDecision safe = decision == null ? ApprovalDecision.REJECT : decision;
+        state.setValue(current.withoutApproval());
+        try {
+            transport.answerApproval(pending.getEventId(), safe);
+        } catch (RuntimeException error) {
+            String message = error.getMessage() == null ? "审批回传失败" : error.getMessage();
+            finish(ChatUiState.Status.ERROR,
+                    new ChatError(ChatError.Kind.PROTOCOL, message, 0, false));
+        }
+    }
+
+    private static String formatToolCall(String name, String arguments) {
+        return name + " · 运行中\n" + argumentSummary(arguments);
+    }
+
+    private static String formatToolResult(String name, String arguments,
+                                           String text, boolean error) {
+        String output = text == null ? "" : text.trim();
+        if (output.isEmpty()) {
+            output = error ? "工具执行失败" : "无输出";
+        }
+        return name + (error ? " · 失败" : " · 成功") + "\n"
+                + argumentSummary(arguments) + "\n结果：" + shorten(output, 400);
+    }
+
+    private static String argumentSummary(String arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return "参数：—";
+        }
+        try {
+            JsonObject object = JsonParser.parseString(arguments).getAsJsonObject();
+            for (String key : new String[]{"command", "path", "file_path", "query", "description"}) {
+                if (object.has(key) && !object.get(key).isJsonNull()) {
+                    String value = object.get(key).getAsString();
+                    if (!value.isEmpty()) {
+                        return "参数：" + shorten(value, 180);
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 不是 JSON 就按原文截断。
+        }
+        return "参数：" + shorten(arguments, 180);
+    }
+
+    private static String shorten(String text, int max) {
+        String value = text.replace("\r", "").trim();
+        return value.length() <= max ? value : value.substring(0, max) + "…";
+    }
+
+    private static final class ToolInfo {
+        final String name;
+        final String arguments;
+
+        ToolInfo(String name, String arguments) {
+            this.name = name;
+            this.arguments = arguments;
+        }
+    }
+
     private void finish(ChatUiState.Status status, ChatError error) {
         ChatUiState current = state.getValue();
         if (current == null) {
             return;
         }
         List<ChatMessage> messages = new ArrayList<>(current.getMessages());
-        int last = messages.size() - 1;
-        if (last >= 0 && messages.get(last).getRole() == ChatMessage.Role.ASSISTANT) {
+        int last = -1;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (messages.get(i).getRole() == ChatMessage.Role.ASSISTANT) {
+                last = i;
+                break;
+            }
+        }
+        if (last >= 0) {
             ChatMessage lastMessage = messages.get(last);
             boolean failedWithoutContent = (status == ChatUiState.Status.ERROR
                     || status == ChatUiState.Status.CANCELLED)

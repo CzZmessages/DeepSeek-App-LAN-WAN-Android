@@ -39,9 +39,19 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         ChatMessage message = items.get(position);
-        holder.binding.tvRole.setText(message.getRole() == ChatMessage.Role.USER
-                ? R.string.message_you
-                : R.string.message_assistant);
+        int roleRes;
+        switch (message.getRole()) {
+            case USER:
+                roleRes = R.string.message_you;
+                break;
+            case TOOL:
+                roleRes = R.string.message_tool;
+                break;
+            default:
+                roleRes = R.string.message_assistant;
+                break;
+        }
+        holder.binding.tvRole.setText(roleRes);
         holder.binding.tvContent.setText(message.getContent());
     }
 

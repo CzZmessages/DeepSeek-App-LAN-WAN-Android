@@ -20,6 +20,7 @@
     <string name="chat_status_error">出错</string>
     <string name="message_you">你</string>
     <string name="message_assistant">DeepSeek</string>
+    <string name="message_tool">工具</string>
     <string name="b_host_settings">DSH Host</string>
     <string name="b_host_title">DSH Host 连接</string>
     <string name="b_host_url">Host 地址</string>
@@ -37,4 +38,9 @@
     <string name="b_host_cleared">已恢复 A 直连</string>
     <string name="b_host_mode">B · %1$s</string>
     <string name="b_host_load_failed">加载会话失败：%1$s</string>
+    <string name="approval_title">工具审批</string>
+    <string name="approval_tool">工具：%1$s</string>
+    <string name="approval_no_reason">Host 请求执行这个工具。</string>
+    <string name="approval_allow_once">允许一次</string>
+    <string name="approval_reject">拒绝</string>
 </resources>

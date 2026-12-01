@@ -20,6 +20,8 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.czz.dsh_app.R;
+import com.czz.dsh_app.chat.ApprovalDecision;
+import com.czz.dsh_app.chat.ApprovalRequest;
 import com.czz.dsh_app.chat.ChatError;
 import com.czz.dsh_app.chat.ChatMessage;
 import com.czz.dsh_app.chat.ChatTransport;
@@ -93,6 +95,10 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.btnHost.setOnClickListener(v -> showHostDialog());
         binding.btnSend.setOnClickListener(v -> sendCurrentInput());
         binding.btnStop.setOnClickListener(v -> chatViewModel.cancel());
+        binding.btnApprovalAllow.setOnClickListener(v ->
+                chatViewModel.answerApproval(ApprovalDecision.ALLOW_ONCE));
+        binding.btnApprovalReject.setOnClickListener(v ->
+                chatViewModel.answerApproval(ApprovalDecision.REJECT));
         binding.etInput.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -140,6 +146,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
         binding.tvStatus.setText(statusText(state));
         binding.btnStop.setVisibility(state.canCancel() ? View.VISIBLE : View.GONE);
+        renderApproval(state.getPendingApproval());
 
         List<ChatMessage> completed = new ArrayList<>();
         ChatMessage streaming = null;
@@ -165,6 +172,22 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }
 
         updateSendEnabled();
+    }
+
+    private void renderApproval(ApprovalRequest pending) {
+        if (pending == null) {
+            binding.approvalCard.setVisibility(View.GONE);
+            return;
+        }
+        binding.approvalCard.setVisibility(View.VISIBLE);
+        String toolName = pending.getToolName();
+        binding.tvApprovalTitle.setText(toolName.isEmpty()
+                ? getString(R.string.approval_title)
+                : getString(R.string.approval_tool, toolName));
+        String reason = pending.displayText();
+        binding.tvApprovalReason.setText(reason.isEmpty()
+                ? getString(R.string.approval_no_reason)
+                : reason);
     }
 
     private void updateSendEnabled() {

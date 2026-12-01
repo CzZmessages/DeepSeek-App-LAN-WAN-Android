@@ -1,12 +1,14 @@
 # 10 冷记忆索引（唯一入口）
 
 > 用法：先在本表按触发词找到「文件 + 节」，只读命中那一节；禁止整本读 11/12/13。
-> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-11-30。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-01。
 
 ## 0. 触发词总表
 
 | 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
 |---|---|---|---|
+| 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束 |
+| 工具调用、tool/call、tool/result、工具消息、pwsh 卡片、参数、结果 | `11_cold_migration.md` / `13_cold_lessons.md` | §10 工具调用展示 / §12 | B 把 tool/call/tool/result 显示为“工具”消息；空 assistant 占位前插入，保证工具在最终回答前 |
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
 | 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘、不顺手重构 |
 | 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` | §7 加载会话缺少方法级重入保护 | `loadSessions()` 只有按钮禁用，无方法级闸门；加载中启用 B 会用旧会话 |

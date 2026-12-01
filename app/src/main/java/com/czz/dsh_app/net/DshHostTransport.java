@@ -1,5 +1,9 @@
 package com.czz.dsh_app.net;
 
+import android.util.Log;
+
+import com.czz.dsh_app.chat.ApprovalDecision;
+import com.czz.dsh_app.chat.ApprovalRequest;
 import com.czz.dsh_app.chat.ChatError;
 import com.czz.dsh_app.chat.ChatMessage;
 import com.czz.dsh_app.chat.ChatRequest;
@@ -46,6 +50,11 @@ public final class DshHostTransport implements ChatTransport {
     private volatile String activeSessionId;
     private volatile String promptText;
     private volatile String streamId;
+    private volatile String eventStreamId;
+    private volatile String eventClientId;
+    private volatile ApprovalRequest pendingApproval;
+    private volatile ApprovalDecision pendingDecision;
+    private volatile boolean approvalNotified;
     private volatile boolean prompted;
     private volatile boolean hasDelta;
     private volatile String finalText = "";
@@ -166,6 +175,8 @@ public final class DshHostTransport implements ChatTransport {
         this.activeSessionId = sessionId;
         this.promptText = text;
         this.streamId = "transport-" + UUID.randomUUID();
+        this.eventStreamId = "transport-events-" + UUID.randomUUID();
+        this.eventClientId = null;
         this.prompted = false;
         this.hasDelta = false;
         this.finalText = "";
@@ -181,6 +192,8 @@ public final class DshHostTransport implements ChatTransport {
             return;
         }
         try {
+            // Approval is a forwarded Remote Event waterfall; the peer must opt into answers.
+            client.connect("answer");
             socket = client.openMux(new MuxListener());
         } catch (IOException error) {
             fail(toChatError(error));
@@ -199,6 +212,11 @@ public final class DshHostTransport implements ChatTransport {
                     streamId, activeSessionId, 1);
             if (!webSocket.send(frame.toString())) {
                 fail(new ChatError(ChatError.Kind.NETWORK, "mux 发送 follow 失败", 0, true));
+                return;
+            }
+            JsonObject events = DshHostClient.eventStreamOpenFrame(eventStreamId);
+            if (!webSocket.send(events.toString())) {
+                fail(new ChatError(ChatError.Kind.NETWORK, "mux 发送 $events 失败", 0, true));
             }
         }
 
@@ -232,12 +250,23 @@ public final class DshHostTransport implements ChatTransport {
         try {
             JsonObject root = JsonParser.parseString(text).getAsJsonObject();
             String type = root.get("type").getAsString();
+            String frameStreamId = root.has("streamId") && !root.get("streamId").isJsonNull()
+                    ? root.get("streamId").getAsString()
+                    : "";
             if ("item".equals(type)) {
                 JsonObject value = root.getAsJsonObject("value");
                 if (value == null || !value.has("type")) {
                     return;
                 }
                 String valueType = value.get("type").getAsString();
+                if (eventStreamId != null && eventStreamId.equals(frameStreamId)) {
+                    handleEventStreamValue(value);
+                    return;
+                }
+                if ("ready".equals(valueType) || "waterfall".equals(valueType)) {
+                    handleEventStreamValue(value);
+                    return;
+                }
                 if ("snapshot".equals(valueType)) {
                     sendPromptOnce();
                 } else if ("assistant-stream".equals(valueType)) {
@@ -249,13 +278,176 @@ public final class DshHostTransport implements ChatTransport {
                 JsonObject error = root.getAsJsonObject("error");
                 String code = error != null && error.has("code") ? error.get("code").getAsString() : "unknown";
                 String message = error != null && error.has("message") ? error.get("message").getAsString() : "";
+                if (eventStreamId != null && eventStreamId.equals(frameStreamId)) {
+                    debug("$events error " + code + " " + message);
+                    return;
+                }
                 fail(new ChatError(ChatError.Kind.PROTOCOL, code + " " + message, 0, false));
             } else if ("end".equals(type)) {
+                if (eventStreamId != null && eventStreamId.equals(frameStreamId)) {
+                    debug("$events ended");
+                    return;
+                }
                 fail(new ChatError(ChatError.Kind.NETWORK, "mux 在完成前结束", 0, true));
             }
         } catch (RuntimeException error) {
+            debug("frame parse failed: " + error + " text="
+                    + (text.length() > 600 ? text.substring(0, 600) : text));
             fail(new ChatError(ChatError.Kind.PROTOCOL,
                     "解析 mux 帧失败: " + error.getMessage(), 0, false));
+        }
+    }
+
+    private void handleEventStreamValue(JsonObject value) {
+        String type = value.has("type") ? value.get("type").getAsString() : "";
+        if ("ready".equals(type)) {
+            synchronized (this) {
+                eventClientId = value.has("clientId") ? value.get("clientId").getAsString() : null;
+                debug("$events ready clientId=" + shortId(eventClientId));
+                if (pendingApproval != null) {
+                    if (pendingDecision != null) {
+                        flushApprovalLocked();
+                    } else {
+                        notifyApprovalLocked();
+                    }
+                }
+            }
+            return;
+        }
+        if ("waterfall".equals(type)) {
+            handleApprovalWaterfall(value);
+            return;
+        }
+        if ("cancel".equals(type)) {
+            debug("$events cancelled");
+            synchronized (this) {
+                pendingApproval = null;
+                pendingDecision = null;
+                approvalNotified = false;
+            }
+            return;
+        }
+        debug("$events value type=" + type);
+    }
+
+    private void handleApprovalWaterfall(JsonObject value) {
+        String event = value.has("event") ? value.get("event").getAsString() : "";
+        if (!"approval/request".equals(event)) {
+            debug("waterfall " + event + " ignored");
+            return;
+        }
+        String eventId = value.has("eventId") ? value.get("eventId").getAsString() : "";
+        String agentId = value.has("agentId") ? value.get("agentId").getAsString() : "";
+        JsonObject request = value.has("request") ? value.getAsJsonObject("request") : null;
+        String toolName = stringField(request, "toolName");
+        String callId = stringField(request, "callId");
+        String reason = stringField(request, "reason");
+        String displayReason = stringField(request, "displayReason");
+        debug("approval eventId=" + shortId(eventId)
+                + " agentId=" + shortId(agentId)
+                + " toolName=" + toolName
+                + " callId=" + callId
+                + " reason=" + (displayReason.isEmpty() ? reason : displayReason));
+
+        synchronized (this) {
+            if (pendingApproval != null) {
+                debug("approval rejected: another approval is still pending");
+                fail(new ChatError(ChatError.Kind.PROTOCOL,
+                        "同时收到多个审批请求，当前只支持一个", 0, false));
+                return;
+            }
+            pendingApproval = new ApprovalRequest(eventId, toolName, callId, reason, displayReason);
+            pendingDecision = null;
+            approvalNotified = false;
+            if (eventClientId == null) {
+                debug("approval waiting for $events ready");
+                return;
+            }
+            notifyApprovalLocked();
+        }
+    }
+
+    @Override
+    public void answerApproval(String eventId, ApprovalDecision decision) {
+        synchronized (this) {
+            if (isDone() || pendingApproval == null
+                    || !pendingApproval.getEventId().equals(eventId)) {
+                return;
+            }
+            pendingDecision = decision == null ? ApprovalDecision.REJECT : decision;
+            flushApprovalLocked();
+        }
+    }
+
+    private void notifyApprovalLocked() {
+        if (pendingApproval == null || approvalNotified) {
+            return;
+        }
+        approvalNotified = true;
+        Listener current = listener;
+        if (current != null) {
+            current.onApproval(pendingApproval);
+        }
+    }
+
+    private void flushApprovalLocked() {
+        if (pendingApproval == null || pendingDecision == null || eventClientId == null) {
+            return;
+        }
+        ApprovalRequest request = pendingApproval;
+        ApprovalDecision decision = pendingDecision;
+        pendingApproval = null;
+        pendingDecision = null;
+        approvalNotified = false;
+        String clientId = eventClientId;
+        io.execute(() -> {
+            if (isDone()) {
+                return;
+            }
+            try {
+                client.answerApproval(clientId, request.getEventId(), decision.wireValue());
+                debug("approval answered " + decision.wireValue()
+                        + " eventId=" + shortId(request.getEventId()));
+            } catch (IOException error) {
+                debug("approval answer failed: " + error.getMessage());
+                fail(new ChatError(ChatError.Kind.PROTOCOL,
+                        "审批回传失败: " + error.getMessage(), 0, false));
+            }
+        });
+    }
+
+    private static String stringField(JsonObject object, String name) {
+        if (object == null || !object.has(name) || object.get(name).isJsonNull()) {
+            return "";
+        }
+        JsonElement value = object.get(name);
+        if (value.isJsonPrimitive()) {
+            return value.getAsString();
+        }
+        if (value.isJsonObject()) {
+            JsonObject localized = value.getAsJsonObject();
+            for (String key : new String[]{"zh", "en"}) {
+                if (localized.has(key) && !localized.get(key).isJsonNull()) {
+                    return localized.get(key).getAsString();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String shortId(String value) {
+        if (value == null) {
+            return "null";
+        }
+        return value.length() <= 8 ? value : value.substring(0, 8);
+    }
+
+    private static void debug(String message) {
+        System.out.println("DshApproval " + message);
+        try {
+            Log.i("DshApproval", message);
+        } catch (RuntimeException ignored) {
+            // Local JVM tests do not provide android.util.Log.
         }
     }
 
@@ -327,6 +519,14 @@ public final class DshHostTransport implements ChatTransport {
             return;
         }
         String eventType = event.get("type").getAsString();
+        if ("tool/call".equals(eventType)) {
+            handleToolCall(event);
+            return;
+        }
+        if ("tool/result".equals(eventType)) {
+            handleToolResult(event);
+            return;
+        }
         if ("assistant/message".equals(eventType)) {
             String text = messageText(event);
             if (!text.isEmpty()) {
@@ -353,6 +553,42 @@ public final class DshHostTransport implements ChatTransport {
         } else {
             fail(new ChatError(ChatError.Kind.SERVER,
                     "turn 结束原因: " + (reason.isEmpty() ? "unknown" : reason), 0, false));
+        }
+    }
+
+    private void handleToolCall(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null) {
+            return;
+        }
+        String callId = stringField(data, "callId");
+        String name = stringField(data, "name");
+        String arguments = data.has("arguments") && !data.get("arguments").isJsonNull()
+                ? data.get("arguments").getAsString()
+                : "";
+        Listener current = listener;
+        if (current != null) {
+            current.onToolCall(callId, name, arguments);
+        }
+    }
+
+    private void handleToolResult(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null || !data.has("message")) {
+            return;
+        }
+        JsonObject message = data.getAsJsonObject("message");
+        String callId = stringField(message, "toolCallId");
+        if (callId.isEmpty() && message.has("source")) {
+            callId = stringField(message.getAsJsonObject("source"), "callId");
+        }
+        boolean error = message.has("isError")
+                && !message.get("isError").isJsonNull()
+                && message.get("isError").getAsBoolean();
+        String text = messageText(event);
+        Listener current = listener;
+        if (current != null) {
+            current.onToolResult(callId, text, error);
         }
     }
 
@@ -458,6 +694,11 @@ public final class DshHostTransport implements ChatTransport {
         activeSessionId = null;
         promptText = null;
         streamId = null;
+        eventStreamId = null;
+        eventClientId = null;
+        pendingApproval = null;
+        pendingDecision = null;
+        approvalNotified = false;
         socket = null;
         prompted = false;
         hasDelta = false;
