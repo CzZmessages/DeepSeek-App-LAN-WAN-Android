@@ -8,9 +8,6 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -196,7 +193,7 @@ public final class ChatViewModel extends ViewModel {
                             }
                         }
                         next.add(insertAt, new ChatMessage(id, ChatMessage.Role.TOOL,
-                                formatToolCall(toolName, arguments), false));
+                                ToolMessageFormat.call(toolName, arguments), false));
                         state.setValue(s.withMessages(next)
                                 .withStatus(ChatUiState.Status.STREAMING));
                     });
@@ -224,7 +221,7 @@ public final class ChatViewModel extends ViewModel {
                             }
                         }
                         ChatMessage result = new ChatMessage(id, ChatMessage.Role.TOOL,
-                                formatToolResult(toolName, arguments, text, error), false);
+                                ToolMessageFormat.result(toolName, arguments, text, error), false);
                         if (index >= 0) {
                             next.set(index, result);
                         } else {
@@ -291,45 +288,6 @@ public final class ChatViewModel extends ViewModel {
             finish(ChatUiState.Status.ERROR,
                     new ChatError(ChatError.Kind.PROTOCOL, message, 0, false));
         }
-    }
-
-    private static String formatToolCall(String name, String arguments) {
-        return name + " · 运行中\n" + argumentSummary(arguments);
-    }
-
-    private static String formatToolResult(String name, String arguments,
-                                           String text, boolean error) {
-        String output = text == null ? "" : text.trim();
-        if (output.isEmpty()) {
-            output = error ? "工具执行失败" : "无输出";
-        }
-        return name + (error ? " · 失败" : " · 成功") + "\n"
-                + argumentSummary(arguments) + "\n结果：" + shorten(output, 400);
-    }
-
-    private static String argumentSummary(String arguments) {
-        if (arguments == null || arguments.isEmpty()) {
-            return "参数：—";
-        }
-        try {
-            JsonObject object = JsonParser.parseString(arguments).getAsJsonObject();
-            for (String key : new String[]{"command", "path", "file_path", "query", "description"}) {
-                if (object.has(key) && !object.get(key).isJsonNull()) {
-                    String value = object.get(key).getAsString();
-                    if (!value.isEmpty()) {
-                        return "参数：" + shorten(value, 180);
-                    }
-                }
-            }
-        } catch (RuntimeException ignored) {
-            // 不是 JSON 就按原文截断。
-        }
-        return "参数：" + shorten(arguments, 180);
-    }
-
-    private static String shorten(String text, int max) {
-        String value = text.replace("\r", "").trim();
-        return value.length() <= max ? value : value.substring(0, max) + "…";
     }
 
     private static final class ToolInfo {

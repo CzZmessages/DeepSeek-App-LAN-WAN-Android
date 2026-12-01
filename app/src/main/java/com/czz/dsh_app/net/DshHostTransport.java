@@ -8,6 +8,7 @@ import com.czz.dsh_app.chat.ChatError;
 import com.czz.dsh_app.chat.ChatMessage;
 import com.czz.dsh_app.chat.ChatRequest;
 import com.czz.dsh_app.chat.ChatTransport;
+import com.czz.dsh_app.chat.ToolMessageFormat;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -15,7 +16,9 @@ import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,7 +88,7 @@ public final class DshHostTransport implements ChatTransport {
         });
     }
 
-    private static List<ChatMessage> historyFromSnapshot(JsonObject raw) {
+    static List<ChatMessage> historyFromSnapshot(JsonObject raw) {
         List<ChatMessage> messages = new ArrayList<>();
         if (raw == null) {
             return messages;
@@ -94,6 +97,8 @@ public final class DshHostTransport implements ChatTransport {
         if (records == null) {
             return messages;
         }
+        Map<String, Integer> toolIndexById = new HashMap<>();
+        Map<String, HistoryToolCall> toolCallsById = new HashMap<>();
         for (JsonElement element : records) {
             if (!element.isJsonObject()) {
                 continue;
@@ -108,6 +113,9 @@ public final class DshHostTransport implements ChatTransport {
             }
             String eventType = event.get("type").getAsString();
             if ("user/message".equals(eventType)) {
+                if (isInjectedUserMessage(event)) {
+                    continue;
+                }
                 String text = userMessageText(event);
                 if (!text.isEmpty()) {
                     messages.add(new ChatMessage(ChatMessage.Role.USER, text, false));
@@ -117,9 +125,83 @@ public final class DshHostTransport implements ChatTransport {
                 if (!text.isEmpty()) {
                     messages.add(new ChatMessage(ChatMessage.Role.ASSISTANT, text, false));
                 }
+            } else if ("tool/call".equals(eventType)) {
+                JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+                if (data == null) {
+                    continue;
+                }
+                String callId = stringField(data, "callId");
+                String name = stringField(data, "name");
+                if (name.isEmpty()) {
+                    name = "tool";
+                }
+                String arguments = stringField(data, "arguments");
+                messages.add(new ChatMessage(ChatMessage.Role.TOOL,
+                        ToolMessageFormat.call(name, arguments), false));
+                if (!callId.isEmpty()) {
+                    toolIndexById.put(callId, messages.size() - 1);
+                    toolCallsById.put(callId, new HistoryToolCall(name, arguments));
+                }
+            } else if ("tool/result".equals(eventType)) {
+                JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+                if (data == null || !data.has("message")) {
+                    continue;
+                }
+                JsonObject resultMessage = data.getAsJsonObject("message");
+                String callId = stringField(resultMessage, "toolCallId");
+                if (callId.isEmpty() && resultMessage.has("source")) {
+                    JsonElement source = resultMessage.get("source");
+                    if (source != null && source.isJsonObject()) {
+                        callId = stringField(source.getAsJsonObject(), "callId");
+                    }
+                }
+                boolean error = resultMessage.has("isError")
+                        && !resultMessage.get("isError").isJsonNull()
+                        && resultMessage.get("isError").getAsBoolean();
+                String text = messageText(event);
+                HistoryToolCall call = callId.isEmpty() ? null : toolCallsById.remove(callId);
+                Integer index = callId.isEmpty() ? null : toolIndexById.remove(callId);
+                ChatMessage formatted = new ChatMessage(ChatMessage.Role.TOOL,
+                        ToolMessageFormat.result(call == null ? "tool" : call.name,
+                                call == null ? "" : call.arguments, text, error), false);
+                if (index != null && index >= 0 && index < messages.size()) {
+                    messages.set(index, formatted);
+                } else {
+                    messages.add(formatted);
+                }
             }
         }
         return messages;
+    }
+
+    private static final class HistoryToolCall {
+        final String name;
+        final String arguments;
+
+        HistoryToolCall(String name, String arguments) {
+            this.name = name;
+            this.arguments = arguments;
+        }
+    }
+
+    /**
+     * Host 注入的上下文消息（time-context、runtime-context、skill 目录、插件提示等）不是用户输入，
+     * 历史里不应当渲染成“你”。真实用户消息的 source.kind 固定为 "user"；老格式没有 source 时按用户消息处理。
+     */
+    private static boolean isInjectedUserMessage(JsonObject event) {
+        JsonObject data = event.has("data") ? event.getAsJsonObject("data") : null;
+        if (data == null || !data.has("source")) {
+            return false;
+        }
+        JsonElement source = data.get("source");
+        if (source == null || !source.isJsonObject()) {
+            return false;
+        }
+        JsonObject sourceObject = source.getAsJsonObject();
+        if (!sourceObject.has("kind") || sourceObject.get("kind").isJsonNull()) {
+            return false;
+        }
+        return !"user".equals(sourceObject.get("kind").getAsString());
     }
 
     private static String userMessageText(JsonObject event) {
