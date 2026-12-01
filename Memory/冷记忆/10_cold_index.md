@@ -10,7 +10,10 @@
 | 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束 |
 | 工具调用、tool/call、tool/result、工具消息、pwsh 卡片、参数、结果 | `11_cold_migration.md` / `13_cold_lessons.md` | §10 工具调用展示 / §12 | B 把 tool/call/tool/result 显示为“工具”消息；空 assistant 占位前插入，保证工具在最终回答前 |
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
-| 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘、不顺手重构 |
+| 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手、隐瞒、模棱两可、伙伴、共同攻坚、提问题 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘；鼓励提问题/共同攻坚，不隐瞒、不模棱两可 |
+| 跑偏、旁支、主线闸门、被带偏、新 bug、先记下、主线切换 | `11_cold_migration.md` / `跨天待办.md` | §8 协作节奏 / 旁支停车场 | 每步先定主线与验收；不阻塞验收的新问题进旁支停车场，阻塞才明确切主线 |
+| 重启 dsh web、重启服务、重启 Host、敏感操作、先问、手动执行 | `11_cold_migration.md` | §8 协作节奏 | `dsh web` 重启由用户手动执行；敏感操作先问用户、明确同意再做 |
+| 三次、重复错误、死亡螺旋、卡住、一起排查、停下来 | `11_cold_migration.md` | §8 协作节奏 | 同一错误连续 3 次即停下上报（报错/已试改法/假设），不继续试 |
 | 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` | §7 加载会话缺少方法级重入保护 | `loadSessions()` 只有按钮禁用，无方法级闸门；加载中启用 B 会用旧会话 |
 | 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | 结构优化（未排期） | 三个 dialog 内联，拆 Host/API Key/会话选择器，目标 200-250 行 |
 | 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 当前仅 loopback + adb reverse，跨网络前必须补可达与明文/TLS |
