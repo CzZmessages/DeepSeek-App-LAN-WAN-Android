@@ -1,13 +1,13 @@
 # 10 冷记忆索引（唯一入口）
 
 > 用法：先在本表按触发词找到「文件 + 节」，只读命中那一节；禁止整本读 11/12/13。
-> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-01。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-03。
 
 ## 0. 触发词总表
 
 | 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
 |---|---|---|---|
-| 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束 |
+| 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束；2026-12-03 LAN 下 allow/reject 已复测 |
 | 工具调用、tool/call、tool/result、工具消息、pwsh 卡片、参数、结果 | `11_cold_migration.md` / `13_cold_lessons.md` | §10 工具调用展示 / §12 | B 把 tool/call/tool/result 显示为“工具”消息；空 assistant 占位前插入，保证工具在最终回答前 |
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
 | 协作、节奏、一步步、分阶段、不要急、验收点、先说明再动手、隐瞒、模棱两可、伙伴、共同攻坚、提问题 | `11_cold_migration.md` | §8 协作节奏 | 一次一小步、先说明/侦察再实现、完成停下等复盘；鼓励提问题/共同攻坚，不隐瞒、不模棱两可 |
@@ -16,7 +16,7 @@
 | 三次、重复错误、死亡螺旋、卡住、一起排查、停下来 | `11_cold_migration.md` | §8 协作节奏 | 同一错误连续 3 次即停下上报（报错/已试改法/假设），不继续试 |
 | 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` | §7 加载会话缺少方法级重入保护 | `loadSessions()` 只有按钮禁用，无方法级闸门；加载中启用 B 会用旧会话 |
 | 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | 结构优化（未排期） | 三个 dialog 内联，拆 Host/API Key/会话选择器，目标 200-250 行 |
-| 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 当前仅 loopback + adb reverse，跨网络前必须补可达与明文/TLS |
+| 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 局域网明文已通（2026-12-03，debug 白名单 + 防火墙 3080，`4e604e2`）；TLS 未做 |
 | 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
 | 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |
 | Key、API Key、SharedPreferences、首次启动、设置、真实 Key、联调 | `11_cold_migration.md` | §2 改动台账 / §4 网络与传输层 | Key 首次启动输入、存取、测试值清理与真实 Key 联调结果 |

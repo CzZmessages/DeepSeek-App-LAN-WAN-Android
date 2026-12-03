@@ -1,0 +1,11 @@
+# 统一换行：仓库与工作区都用 LF，避免两台机器整文件 diff
+* text=auto eol=lf
+
+# Windows 批处理保留 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制不参与文本转换
+*.jar binary
+*.png binary
+*.webp binary
