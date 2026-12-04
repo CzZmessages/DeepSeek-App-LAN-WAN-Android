@@ -431,7 +431,12 @@ public final class DshHostClient implements Closeable {
 
     @Override
     public void close() {
-        http.connectionPool().evictAll();
-        http.dispatcher().executorService().shutdown();
+        final OkHttpClient clientToClose = http;
+        // Socket eviction may touch the network; keep it off the caller's thread
+        // (callers include ViewModel.onCleared, which runs on the main thread).
+        new Thread(() -> {
+            clientToClose.connectionPool().evictAll();
+            clientToClose.dispatcher().executorService().shutdown();
+        }, "dsh-host-close").start();
     }
 }

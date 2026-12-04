@@ -8,6 +8,7 @@ import com.czz.dsh_app.model.ChatError;
 import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.model.ChatUiState;
+import com.czz.dsh_app.model.ConnectionState;
 
 import android.os.Handler;
 import android.os.Looper;
@@ -36,6 +37,8 @@ public final class ChatViewModel extends ViewModel {
     private final AtomicInteger generation = new AtomicInteger();
     private final MutableLiveData<ChatUiState> state =
             new MutableLiveData<>(ChatUiState.idle());
+    private final MutableLiveData<ConnectionState> connection =
+            new MutableLiveData<>(ConnectionState.NOT_CONFIGURED);
     private final Map<String, ToolInfo> toolCalls = new HashMap<>();
 
     public ChatViewModel(ChatTransport transport) {
@@ -65,6 +68,7 @@ public final class ChatViewModel extends ViewModel {
 
                 @Override
                 public void onHistory(List<ChatMessage> messages) {
+                    mainHandler.post(() -> connection.setValue(ConnectionState.READY));
                     if (messages == null || messages.isEmpty()) {
                         return;
                     }
@@ -85,6 +89,14 @@ public final class ChatViewModel extends ViewModel {
                                 null));
                     });
                 }
+
+                @Override
+                public void onHistoryFailed(boolean authFailed) {
+                    mainHandler.post(() -> connection.setValue(
+                            authFailed
+                                    ? ConnectionState.AUTH_FAILED
+                                    : ConnectionState.DISCONNECTED));
+                }
             });
         } catch (RuntimeException ignored) {
             // 历史加载是增强项，失败不能阻塞输入。
@@ -93,6 +105,20 @@ public final class ChatViewModel extends ViewModel {
 
     public LiveData<ChatUiState> getState() {
         return state;
+    }
+
+    public LiveData<ConnectionState> getConnection() {
+        return connection;
+    }
+
+    /**
+     * 由 Activity 在构造后给出初始状态（是否已配置、是否 B 模式）。
+     */
+    public void setConnection(ConnectionState next) {
+        if (next == null) {
+            return;
+        }
+        mainHandler.post(() -> connection.setValue(next));
     }
 
     public void send(String text) {
@@ -130,6 +156,7 @@ public final class ChatViewModel extends ViewModel {
                 @Override
                 public void onStarted(String sessionId) {
                     runIfCurrent(requestGeneration, () -> {
+                        connection.setValue(ConnectionState.READY);
                         ChatUiState s = state.getValue();
                         if (s == null) {
                             return;
@@ -242,8 +269,10 @@ public final class ChatViewModel extends ViewModel {
 
                 @Override
                 public void onCompleted() {
-                    runIfCurrent(requestGeneration,
-                            () -> finish(ChatUiState.Status.COMPLETED, null));
+                    runIfCurrent(requestGeneration, () -> {
+                        connection.setValue(ConnectionState.READY);
+                        finish(ChatUiState.Status.COMPLETED, null);
+                    });
                 }
 
                 @Override
@@ -254,8 +283,12 @@ public final class ChatViewModel extends ViewModel {
                     ChatUiState.Status status = safe.getKind() == ChatError.Kind.CANCELLED
                             ? ChatUiState.Status.CANCELLED
                             : ChatUiState.Status.ERROR;
-                    runIfCurrent(requestGeneration,
-                            () -> finish(status, status == ChatUiState.Status.ERROR ? safe : null));
+                    runIfCurrent(requestGeneration, () -> {
+                        if (status == ChatUiState.Status.ERROR) {
+                            connection.setValue(connectionFor(safe));
+                        }
+                        finish(status, status == ChatUiState.Status.ERROR ? safe : null);
+                    });
                 }
             });
         } catch (RuntimeException e) {
@@ -299,8 +332,22 @@ public final class ChatViewModel extends ViewModel {
         }
     }
 
-    private static final class ToolInfo {
-        final String name;
+    private static ConnectionState connectionFor(ChatError error) {
+        switch (error.getKind()) {
+            case AUTH:
+                return ConnectionState.AUTH_FAILED;
+            case NETWORK:
+            case SERVER:
+            case RATE_LIMIT:
+                return ConnectionState.DISCONNECTED;
+            case CANCELLED:
+                return ConnectionState.READY;
+            default:
+                return ConnectionState.ERROR;
+        }
+    }
+
+    private static final class ToolInfo {        final String name;
         final String arguments;
 
         ToolInfo(String name, String arguments) {

@@ -46,4 +46,25 @@
     <string name="approval_no_reason">Host 请求执行这个工具。</string>
     <string name="approval_allow_once">允许一次</string>
     <string name="approval_reject">拒绝</string>
+    <string name="settings_open">设置</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_section_a">A · 直连 DeepSeek API</string>
+    <string name="settings_section_b">B · DSH Host</string>
+    <string name="empty_title">先选择一种连接方式</string>
+    <string name="empty_title_failed">连接失败</string>
+    <string name="empty_a_title">直连 DeepSeek API</string>
+    <string name="empty_a_desc">用 API Key 直接连接 DeepSeek，不经过 Host。</string>
+    <string name="empty_a_action">配置 API Key</string>
+    <string name="empty_b_title">DSH Host</string>
+    <string name="empty_b_desc">连接本机 dsh web；会话、工具与审批都在 Host。</string>
+    <string name="empty_b_action">配置 Host</string>
+    <string name="connection_retry">重试</string>
+    <string name="connection_open_settings">重新配置</string>
+    <string name="connection_not_configured">未配置</string>
+    <string name="connection_connecting">连接中…</string>
+    <string name="connection_disconnected">连接失败</string>
+    <string name="connection_auth_failed">认证失败，请检查 token</string>
+    <string name="connection_error">连接出错</string>
+    <string name="drawer_no_sessions_a">A 模式不使用会话列表</string>
+    <string name="drawer_sessions_loading">加载中…</string>
 </resources>

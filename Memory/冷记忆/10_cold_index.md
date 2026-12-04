@@ -14,11 +14,13 @@
 | 跑偏、旁支、主线闸门、被带偏、新 bug、先记下、主线切换 | `11_cold_migration.md` / `跨天待办.md` | §8 协作节奏 / 旁支停车场 | 每步先定主线与验收；不阻塞验收的新问题进旁支停车场，阻塞才明确切主线 |
 | 重启 dsh web、重启服务、重启 Host、敏感操作、先问、手动执行 | `11_cold_migration.md` | §8 协作节奏 | `dsh web` 重启由用户手动执行；敏感操作先问用户、明确同意再做 |
 | 三次、重复错误、死亡螺旋、卡住、一起排查、停下来 | `11_cold_migration.md` | §8 协作节奏 | 同一错误连续 3 次即停下上报（报错/已试改法/假设），不继续试 |
-| 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` | §7 加载会话缺少方法级重入保护 | `loadSessions()` 只有按钮禁用，无方法级闸门；加载中启用 B 会用旧会话 |
-| 侧边栏、抽屉、DrawerLayout、Toolbar、会话列表、会话切换、汉堡、导航 | `工作摘要.md` / `跨天待办.md` | 2026-12-04 侧边栏 Step 2 / UI 改版（进行中） | DrawerLayout+Toolbar+抽屉会话列表已上机；Step 3 配置页、Step 4 扫码未做 |
+| 审查、重入、重复点击、加载会话、isLoading、并发守卫 | `13_cold_lessons.md` / `工作摘要.md` | §7 / 2026-12-04 Step 3a | 旧对话框已删；`SettingsActivity.loadSessions()` 用 `AtomicBoolean` + 按钮 loading 态（2026-12-04 已处理） |
+| 侧边栏、抽屉、DrawerLayout、Toolbar、会话列表、会话切换、汉堡、导航 | `工作摘要.md` / `跨天待办.md` | 2026-12-04 侧边栏 Step 2 / UI 改版（进行中） | DrawerLayout+Toolbar+抽屉会话列表已上机；Step 3 配置页已完成，Step 4 扫码未做 |
+| 连接状态、ConnectionState、空态、两张卡片、重试、401、认证失败、未配置 | `工作摘要.md` / `跨天待办.md` | 2026-12-04 Step 3b / UI 改版 | 双空两卡 + 6 态状态机 + 重试/重新配置；`ERROR` 与 A 模式抽屉提示未上机 |
+| 旋转、重建、连接中、抽屉清空、config change、insets | `工作摘要.md` | 2026-12-04 旋转状态修复 / 侧边栏踩坑 | 重建后抽屉列表要重取；初始连接态只在全新 VM 时设置 |
 | 包结构、移动、model、viewmodel、import、Step 1 | `工作摘要.md` | 2026-12-04 包结构调整 Step 1 | 8 文件从 `chat/`、`net/` 移到 `model/`/`viewmodel/`；构建+单测通过 |
 | 扫码、二维码、qr、ScanActivity、login=qr、配对 | `跨天待办.md` / `工作摘要.md` | UI 改版（进行中） / 2026-12-04 | 官方二维码是一次性 `?login=qr#<43位 base64url>`，扫码后 POST 兑换 cookie；Step 4 做；登录页地址+配对是另一条通道 |
-| 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | UI 改版（进行中） | Step 1/2 已完成；余 Step 3 SettingsActivity（抽 Host/API Key/会话选择器）、Step 4 扫码；MainActivity 515 行 |
+| 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | UI 改版（进行中） | Step 1/2/3 已完成；余 Step 4 扫码；MainActivity 439 行 |
 | 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 局域网明文已通（2026-12-03，debug 白名单 + 防火墙 3080，`4e604e2`）；TLS 未做 |
 | 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
 | 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |

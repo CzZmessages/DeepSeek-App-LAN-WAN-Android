@@ -1,23 +1,17 @@
 package com.czz.dsh_app.activity;
 
-import android.content.DialogInterface;
+import android.content.Intent;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -32,6 +26,7 @@ import com.czz.dsh_app.model.ChatError;
 import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.chat.ChatTransport;
 import com.czz.dsh_app.model.ChatUiState;
+import com.czz.dsh_app.model.ConnectionState;
 import com.czz.dsh_app.viewmodel.ChatViewModel;
 import com.czz.dsh_app.config.ApiKeyStore;
 import com.czz.dsh_app.config.BHostStore;
@@ -53,11 +48,11 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private ApiKeyStore apiKeyStore;
     private BHostStore hostStore;
     private boolean hostMode;
-    private String pendingSessionId;
-    private String pendingSessionTitle;
+    private ActivityResultLauncher<Intent> settingsLauncher;
     private ChatViewModel chatViewModel;
     private MessageAdapter messageAdapter;
     private DrawerSessionAdapter drawerSessionAdapter;
+    private ConnectionState connectionState = ConnectionState.NOT_CONFIGURED;
 
     @Override
     protected ActivityMainBinding inflateBinding() {
@@ -98,15 +93,41 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         apiKeyStore = new ApiKeyStore(this);
         hostStore = new BHostStore(this);
         hostMode = hostStore.isReady();
+        settingsLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() != RESULT_OK) {
+                        return;
+                    }
+                    if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
+                        binding.drawerRoot.closeDrawer(binding.drawerPanel, false);
+                    }
+                    hostMode = hostStore.isReady();
+                    resetChatState();
+                    recreate();
+                });
         chatViewModel = new ViewModelProvider(this,
                 new ChatViewModel.Factory(this::createTransport))
                 .get(ChatViewModel.class);
         chatViewModel.getState().observe(this, this::render);
+        chatViewModel.getConnection().observe(this, this::renderConnection);
+        // A ViewModel kept across recreation (rotation) already carries the real
+        // connection state; only a fresh ViewModel (initial launch / settings round-trip)
+        // needs its initial state derived from the current configuration.
+        if (chatViewModel.getConnection().getValue() == ConnectionState.NOT_CONFIGURED) {
+            if (hostMode) {
+                chatViewModel.setConnection(ConnectionState.CONNECTING);
+            } else if (apiKeyStore.hasApiKey()) {
+                chatViewModel.setConnection(ConnectionState.READY);
+            }
+        }
+        binding.drawerRoot.post(() -> {
+            if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
+                refreshSessions();
+            }
+        });
         binding.toolbar.setTitle(sessionLabel());
         updateConnectionInfo();
-        if (!hostMode && !apiKeyStore.hasApiKey()) {
-            showApiKeyDialog();
-        }
     }
 
     private ChatTransport createTransport() {
@@ -122,8 +143,16 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     protected void initListener() {
         binding.toolbar.setNavigationOnClickListener(v -> openSessionsDrawer());
         binding.toolbar.setOnClickListener(v -> openSessionsDrawer());
-        binding.btnDrawerHost.setOnClickListener(v -> showHostDialog());
-        binding.btnDrawerApiKey.setOnClickListener(v -> showApiKeyDialog());
+        binding.btnDrawerSettings.setOnClickListener(v -> openSettings());
+        binding.btnEmptyA.setOnClickListener(v -> openSettings());
+        binding.btnEmptyB.setOnClickListener(v -> openSettings());
+        binding.cardEmptyA.setOnClickListener(v -> openSettings());
+        binding.cardEmptyB.setOnClickListener(v -> openSettings());
+        binding.btnRetry.setOnClickListener(v -> {
+            resetChatState();
+            recreate();
+        });
+        binding.btnConnectionSettings.setOnClickListener(v -> openSettings());
         binding.btnSend.setOnClickListener(v -> sendCurrentInput());
         binding.btnStop.setOnClickListener(v -> chatViewModel.cancel());
         binding.btnApprovalAllow.setOnClickListener(v ->
@@ -165,12 +194,11 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void sendCurrentInput() {
-        if (!hostMode && !apiKeyStore.hasApiKey()) {
-            showApiKeyDialog();
-            return;
-        }
-        if (hostMode && !hostStore.isReady()) {
-            showHostDialog();
+        if (connectionState == ConnectionState.NOT_CONFIGURED
+                || connectionState == ConnectionState.AUTH_FAILED
+                || (!hostMode && !apiKeyStore.hasApiKey())
+                || (hostMode && !hostStore.isReady())) {
+            openSettings();
             return;
         }
         String text = binding.etInput.getText().toString();
@@ -187,7 +215,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }
 
         binding.toolbar.setTitle(sessionLabel());
-        binding.toolbar.setSubtitle(statusText(state));
+        binding.toolbar.setSubtitle(subtitleText(state));
         binding.btnStop.setVisibility(state.canCancel() ? View.VISIBLE : View.GONE);
         renderApproval(state.getPendingApproval());
 
@@ -215,6 +243,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }
 
         updateSendEnabled();
+        applyConnectionUi();
     }
 
     private void renderApproval(ApprovalRequest pending) {
@@ -259,43 +288,76 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }
     }
 
-    private void showApiKeyDialog() {
-        EditText input = new EditText(this);
-        input.setHint(R.string.api_key_hint);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setSaveEnabled(false);
-        input.setText(apiKeyStore.getApiKey());
-        input.setSelection(input.getText().length());
+    private void renderConnection(ConnectionState connection) {
+        if (connection == null) {
+            return;
+        }
+        connectionState = connection;
+        applyConnectionUi();
+        ChatUiState state = chatViewModel.getState().getValue();
+        if (state != null) {
+            binding.toolbar.setSubtitle(subtitleText(state));
+        }
+    }
 
-        FrameLayout container = new FrameLayout(this);
-        int horizontalPadding = (int) (24 * getResources().getDisplayMetrics().density);
-        container.setPadding(horizontalPadding, 0, horizontalPadding, 0);
-        container.addView(input, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+    private void applyConnectionUi() {
+        ChatUiState state = chatViewModel.getState().getValue();
+        boolean hasMessages = state != null && !state.getMessages().isEmpty();
+        boolean busy = state != null && state.isBusy();
+        boolean show = !busy && !hasMessages && connectionState != ConnectionState.READY;
+        binding.emptyState.setVisibility(show ? View.VISIBLE : View.GONE);
+        binding.rvMessages.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (!show) {
+            return;
+        }
+        boolean needsConfig = connectionState == ConnectionState.NOT_CONFIGURED;
+        binding.cardEmptyA.setVisibility(needsConfig ? View.VISIBLE : View.GONE);
+        binding.cardEmptyB.setVisibility(needsConfig ? View.VISIBLE : View.GONE);
+        if (needsConfig) {
+            binding.tvEmptyTitle.setText(R.string.empty_title);
+        } else {
+            binding.tvEmptyTitle.setText(connectionTitle(connectionState));
+        }
+        boolean canRetry = connectionState == ConnectionState.DISCONNECTED
+                || connectionState == ConnectionState.AUTH_FAILED
+                || connectionState == ConnectionState.ERROR;
+        binding.connectionActions.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+    }
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.api_key_title)
-                .setView(container)
-                .setPositiveButton(R.string.api_key_save, null)
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
+    private CharSequence subtitleText(ChatUiState state) {
+        if (state != null && state.isBusy()) {
+            return statusText(state);
+        }
+        switch (connectionState) {
+            case NOT_CONFIGURED:
+                return getString(R.string.connection_not_configured);
+            case CONNECTING:
+                return getString(R.string.connection_connecting);
+            case DISCONNECTED:
+                return getString(R.string.connection_disconnected);
+            case AUTH_FAILED:
+                return getString(R.string.connection_auth_failed);
+            case ERROR:
+                return getString(R.string.connection_error);
+            case READY:
+            default:
+                return state == null ? getString(R.string.chat_status_idle) : statusText(state);
+        }
+    }
 
-        dialog.setOnShowListener(ignored -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-                .setOnClickListener(v -> {
-                    String apiKey = input.getText().toString().trim();
-                    if (TextUtils.isEmpty(apiKey)) {
-                        input.setError(getString(R.string.api_key_empty));
-                        return;
-                    }
-                    apiKeyStore.saveApiKey(apiKey);
-                    updateConnectionInfo();
-                    Toast.makeText(this, R.string.api_key_saved, Toast.LENGTH_SHORT).show();
-                    dialog.dismiss();
-                }));
-        dialog.show();
+    private String connectionTitle(ConnectionState connection) {
+        switch (connection) {
+            case DISCONNECTED:
+                return getString(R.string.connection_disconnected);
+            case AUTH_FAILED:
+                return getString(R.string.connection_auth_failed);
+            case ERROR:
+                return getString(R.string.connection_error);
+            case CONNECTING:
+                return getString(R.string.connection_connecting);
+            default:
+                return getString(R.string.empty_title);
+        }
     }
 
     /**
@@ -305,150 +367,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         getViewModelStore().clear();
     }
 
-    private void showHostDialog() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(24);
-        container.setPadding(pad, 0, pad, 0);
-
-        EditText hostInput = new EditText(this);
-        hostInput.setHint(R.string.b_host_url);
-        hostInput.setSingleLine(true);
-        hostInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        hostInput.setText(hostStore.getHost());
-
-        EditText tokenInput = new EditText(this);
-        tokenInput.setHint(R.string.b_host_token);
-        tokenInput.setSingleLine(true);
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        tokenInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        tokenInput.setSaveEnabled(false);
-        tokenInput.setText(hostStore.getToken());
-
-        TextView sessionText = new TextView(this);
-        pendingSessionId = hostStore.getSessionId();
-        pendingSessionTitle = hostStore.getSessionTitle();
-        sessionText.setText(pendingSessionTitle.isEmpty()
-                ? getString(R.string.b_host_session_none)
-                : pendingSessionTitle);
-        sessionText.setPadding(0, dp(8), 0, dp(8));
-
-        Button loadButton = new Button(this);
-        loadButton.setText(R.string.b_host_load);
-        loadButton.setAllCaps(false);
-
-        container.addView(hostInput, matchWrap());
-        container.addView(tokenInput, matchWrap());
-        container.addView(sessionText, matchWrap());
-        container.addView(loadButton, matchWrap());
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.b_host_title)
-                .setView(container)
-                .setPositiveButton(R.string.b_host_enable, null)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton(R.string.b_host_clear, null)
-                .create();
-
-        loadButton.setOnClickListener(v -> loadSessions(
-                hostInput.getText().toString().trim(),
-                tokenInput.getText().toString().trim(),
-                sessionText,
-                loadButton));
-
-        dialog.setOnShowListener(ignored -> {
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String token = tokenInput.getText().toString().trim();
-                if (TextUtils.isEmpty(token)) {
-                    tokenInput.setError(getString(R.string.b_host_need_token));
-                    return;
-                }
-                if (TextUtils.isEmpty(pendingSessionId)) {
-                    Toast.makeText(this, R.string.b_host_need_session, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                hostStore.save(hostInput.getText().toString().trim(), token,
-                        pendingSessionId, pendingSessionTitle);
-                hostMode = true;
-                Toast.makeText(this, R.string.b_host_saved, Toast.LENGTH_SHORT).show();
-                dialog.dismiss();
-                resetChatState();
-                recreate();
-            });
-            dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
-                hostStore.clear();
-                hostMode = false;
-                Toast.makeText(this, R.string.b_host_cleared, Toast.LENGTH_SHORT).show();
-                dialog.dismiss();
-                resetChatState();
-                recreate();
-            });
-        });
-        dialog.show();
-    }
-
-    private void loadSessions(String host, String token, TextView sessionText, Button loadButton) {
-        if (TextUtils.isEmpty(token)) {
-            Toast.makeText(this, R.string.b_host_need_token, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        loadButton.setEnabled(false);
-        loadButton.setText(R.string.b_host_loading);
-        new Thread(() -> {
-            DshHostClient client = new DshHostClient(host, token);
-            try {
-                List<DshSessionSummary> sessions = client.listSessions();
-                runOnUiThread(() -> {
-                    loadButton.setEnabled(true);
-                    loadButton.setText(R.string.b_host_load);
-                    showSessionPicker(sessions, sessionText);
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    loadButton.setEnabled(true);
-                    loadButton.setText(R.string.b_host_load);
-                    Toast.makeText(this,
-                            getString(R.string.b_host_load_failed, error.getMessage()),
-                            Toast.LENGTH_LONG).show();
-                });
-            } finally {
-                client.close();
-            }
-        }, "dsh-list-sessions").start();
-    }
-
-    private void showSessionPicker(List<DshSessionSummary> sessions, TextView sessionText) {
-        if (sessions.isEmpty()) {
-            Toast.makeText(this, R.string.b_host_load_failed, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] labels = new String[sessions.size()];
-        for (int i = 0; i < sessions.size(); i++) {
-            DshSessionSummary session = sessions.get(i);
-            String title = session.getTitle().isEmpty() ? session.getSessionId() : session.getTitle();
-            labels[i] = session.isRunning() ? title + " · 运行中" : title;
-        }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.b_host_session)
-                .setItems(labels, (dialog, which) -> {
-                    DshSessionSummary session = sessions.get(which);
-                    pendingSessionId = session.getSessionId();
-                    pendingSessionTitle = session.getTitle().isEmpty()
-                            ? session.getSessionId()
-                            : session.getTitle();
-                    sessionText.setText(pendingSessionTitle);
-                })
-                .show();
-    }
-
-    private LinearLayout.LayoutParams matchWrap() {
-        return new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-    }
-
-    private int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density);
+    private void openSettings() {
+        settingsLauncher.launch(new Intent(this, SettingsActivity.class));
     }
 
     private void updateConnectionInfo() {
@@ -476,9 +396,12 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private void refreshSessions() {
         if (!hostMode || !hostStore.isReady()) {
             drawerSessionAdapter.submitList(Collections.emptyList(), "");
+            binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions_a);
             binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
             return;
         }
+        binding.tvDrawerEmpty.setText(R.string.drawer_sessions_loading);
+        binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
         String host = hostStore.getHost();
         String token = hostStore.getToken();
         new Thread(() -> {
@@ -487,13 +410,22 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 List<DshSessionSummary> sessions = client.listSessions();
                 runOnUiThread(() -> {
                     drawerSessionAdapter.submitList(sessions, hostStore.getSessionId());
-                    binding.tvDrawerEmpty.setVisibility(
-                            sessions.isEmpty() ? View.VISIBLE : View.GONE);
+                    if (sessions.isEmpty()) {
+                        binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions);
+                        binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+                    } else {
+                        binding.tvDrawerEmpty.setVisibility(View.GONE);
+                    }
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> Toast.makeText(this,
-                        getString(R.string.b_host_load_failed, error.getMessage()),
-                        Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> {
+                    binding.tvDrawerEmpty.setText(getString(R.string.b_host_load_failed,
+                            error.getMessage()));
+                    binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+                    Toast.makeText(this,
+                            getString(R.string.b_host_load_failed, error.getMessage()),
+                            Toast.LENGTH_LONG).show();
+                });
             } finally {
                 client.close();
             }

@@ -31,6 +31,13 @@ public interface ChatTransport {
         }
 
         /**
+         * 历史加载失败；authFailed 表示 Host 返回 401（token 失效/未授权）。
+         * A 直连不会回调。
+         */
+        default void onHistoryFailed(boolean authFailed) {
+        }
+
+        /**
          * Host 请求批准一次工具调用；A 直连不会回调。
          * 实现类可以在任意线程回调，ViewModel 负责切回主线程。
          */

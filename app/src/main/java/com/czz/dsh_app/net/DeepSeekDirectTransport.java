@@ -169,8 +169,13 @@ public final class DeepSeekDirectTransport implements ChatTransport {
     @Override
     public void close() {
         cancel();
-        client.dispatcher().executorService().shutdown();
-        client.connectionPool().evictAll();
+        final OkHttpClient clientToClose = client;
+        // evictAll() closes pooled sockets and may write TLS close frames, so it must
+        // never run on the main thread (StrictMode NetworkOnMainThreadException).
+        new Thread(() -> {
+            clientToClose.dispatcher().executorService().shutdown();
+            clientToClose.connectionPool().evictAll();
+        }, "deepseek-close").start();
     }
 
     private Request buildHttpRequest(ChatRequest request, String apiKey) {

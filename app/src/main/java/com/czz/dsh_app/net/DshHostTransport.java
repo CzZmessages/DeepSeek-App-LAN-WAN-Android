@@ -79,8 +79,8 @@ public final class DshHostTransport implements ChatTransport {
             try {
                 DshFollowSnapshot snapshot = client.followOnce(defaultSessionId, 20);
                 historyListener.onHistory(historyFromSnapshot(snapshot.getRaw()));
-            } catch (IOException | RuntimeException ignored) {
-                // 历史是增强项，失败时保持空会话。
+            } catch (IOException | RuntimeException error) {
+                historyListener.onHistoryFailed(isAuthError(error));
             } finally {
                 client.invalidateSession();
                 historyLoading.set(false);
@@ -805,5 +805,10 @@ public final class DshHostTransport implements ChatTransport {
             return new ChatError(ChatError.Kind.AUTH, message, 401, false);
         }
         return new ChatError(ChatError.Kind.NETWORK, message, 0, true);
+    }
+
+    private static boolean isAuthError(Throwable error) {
+        String message = error.getMessage() == null ? "" : error.getMessage();
+        return message.contains("HTTP 401") || message.contains("HTTP 403");
     }
 }
