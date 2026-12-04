@@ -20,7 +20,7 @@
 | 旋转、重建、连接中、抽屉清空、config change、insets | `工作摘要.md` | 2026-12-04 旋转状态修复 / 侧边栏踩坑 | 重建后抽屉列表要重取；初始连接态只在全新 VM 时设置 |
 | 包结构、移动、model、viewmodel、import、Step 1 | `工作摘要.md` | 2026-12-04 包结构调整 Step 1 | 8 文件从 `chat/`、`net/` 移到 `model/`/`viewmodel/`；构建+单测通过 |
 | 扫码、二维码、qr、ScanActivity、login=qr、配对 | `跨天待办.md` / `工作摘要.md` | UI 改版（进行中） / 2026-12-04 | 官方二维码是一次性 `?login=qr#<43位 base64url>`，扫码后 POST 兑换 cookie；Step 4 做；登录页地址+配对是另一条通道 |
-| 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | UI 改版（进行中） | Step 1/2/3 已完成；余 Step 4 扫码；MainActivity 439 行 |
+| 结构、优化、MainActivity、dialog、拆分、阅读 | `跨天待办.md` | UI 改版（进行中） | Step 1/2/3 已完成；余 Step 4 扫码；MainActivity 447 行 |
 | 局域网、Wi-Fi、TLS、明文、network_security_config、跨设备、回家 | `11_cold_migration.md` | §4 网络与传输层 / §7 | 局域网明文已通（2026-12-03，debug 白名单 + 防火墙 3080，`4e604e2`）；TLS 未做 |
 | 构建、签名、装机、minSdk、Gradle、AGP、JDK | `11_cold_migration.md` | §1 工程基线 | 包名/模块/SDK/Gradle/JDK 与构建、安装命令的当前事实 |
 | 依赖、版本、库、Compose、Kotlin 残留、activity-ktx | `11_cold_migration.md` | §2 改动台账 / §3 依赖与构建配置 | 每次改构建脚本或依赖的回退方法 |
