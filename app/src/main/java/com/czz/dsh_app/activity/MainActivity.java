@@ -15,29 +15,37 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.czz.dsh_app.R;
-import com.czz.dsh_app.chat.ApprovalDecision;
-import com.czz.dsh_app.chat.ApprovalRequest;
-import com.czz.dsh_app.chat.ChatError;
-import com.czz.dsh_app.chat.ChatMessage;
+import com.czz.dsh_app.model.ApprovalDecision;
+import com.czz.dsh_app.model.ApprovalRequest;
+import com.czz.dsh_app.model.ChatError;
+import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.chat.ChatTransport;
-import com.czz.dsh_app.chat.ChatUiState;
-import com.czz.dsh_app.chat.ChatViewModel;
+import com.czz.dsh_app.model.ChatUiState;
+import com.czz.dsh_app.viewmodel.ChatViewModel;
 import com.czz.dsh_app.config.ApiKeyStore;
 import com.czz.dsh_app.config.BHostStore;
 import com.czz.dsh_app.databinding.ActivityMainBinding;
 import com.czz.dsh_app.net.DeepSeekDirectTransport;
 import com.czz.dsh_app.net.DshHostClient;
 import com.czz.dsh_app.net.DshHostTransport;
-import com.czz.dsh_app.net.DshSessionSummary;
+import com.czz.dsh_app.model.DshSessionSummary;
+import com.czz.dsh_app.ui.DrawerSessionAdapter;
 import com.czz.dsh_app.ui.MessageAdapter;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class MainActivity extends BaseActivity<ActivityMainBinding> {
@@ -49,6 +57,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private String pendingSessionTitle;
     private ChatViewModel chatViewModel;
     private MessageAdapter messageAdapter;
+    private DrawerSessionAdapter drawerSessionAdapter;
 
     @Override
     protected ActivityMainBinding inflateBinding() {
@@ -57,12 +66,31 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
     @Override
     protected void initView() {
-        applySystemBarInsets(binding.getRoot());
+        applySystemBarInsets(binding.contentRoot);
+        ViewCompat.setOnApplyWindowInsetsListener(binding.drawerPanel, (view, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(0, bars.top, 0, bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(binding.drawerPanel);
 
         messageAdapter = new MessageAdapter();
         binding.rvMessages.setLayoutManager(new LinearLayoutManager(this));
         binding.rvMessages.setAdapter(messageAdapter);
         binding.tvStreaming.setVisibility(View.GONE);
+
+        drawerSessionAdapter = new DrawerSessionAdapter(this::onSessionSelected);
+        binding.rvSessions.setLayoutManager(new LinearLayoutManager(this));
+        binding.rvSessions.setAdapter(drawerSessionAdapter);
+        binding.drawerRoot.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override
+            public void onDrawerOpened(@NonNull View drawerView) {
+                refreshSessions();
+            }
+        });
+        binding.toolbar.setNavigationContentDescription(R.string.menu_open_sessions);
+        binding.tvDrawerEmpty.setVisibility(View.GONE);
     }
 
     @Override
@@ -74,7 +102,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 new ChatViewModel.Factory(this::createTransport))
                 .get(ChatViewModel.class);
         chatViewModel.getState().observe(this, this::render);
-        updateApiKeyStatus();
+        binding.toolbar.setTitle(sessionLabel());
+        updateConnectionInfo();
         if (!hostMode && !apiKeyStore.hasApiKey()) {
             showApiKeyDialog();
         }
@@ -91,14 +120,27 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
     @Override
     protected void initListener() {
-        binding.btnApiKey.setOnClickListener(v -> showApiKeyDialog());
-        binding.btnHost.setOnClickListener(v -> showHostDialog());
+        binding.toolbar.setNavigationOnClickListener(v -> openSessionsDrawer());
+        binding.toolbar.setOnClickListener(v -> openSessionsDrawer());
+        binding.btnDrawerHost.setOnClickListener(v -> showHostDialog());
+        binding.btnDrawerApiKey.setOnClickListener(v -> showApiKeyDialog());
         binding.btnSend.setOnClickListener(v -> sendCurrentInput());
         binding.btnStop.setOnClickListener(v -> chatViewModel.cancel());
         binding.btnApprovalAllow.setOnClickListener(v ->
                 chatViewModel.answerApproval(ApprovalDecision.ALLOW_ONCE));
         binding.btnApprovalReject.setOnClickListener(v ->
                 chatViewModel.answerApproval(ApprovalDecision.REJECT));
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
+                    binding.drawerRoot.closeDrawer(binding.drawerPanel);
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
         binding.etInput.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -144,7 +186,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
             return;
         }
 
-        binding.tvStatus.setText(statusText(state));
+        binding.toolbar.setTitle(sessionLabel());
+        binding.toolbar.setSubtitle(statusText(state));
         binding.btnStop.setVisibility(state.canCancel() ? View.VISIBLE : View.GONE);
         renderApproval(state.getPendingApproval());
 
@@ -248,7 +291,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                         return;
                     }
                     apiKeyStore.saveApiKey(apiKey);
-                    updateApiKeyStatus();
+                    updateConnectionInfo();
                     Toast.makeText(this, R.string.api_key_saved, Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 }));
@@ -408,17 +451,65 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         return (int) (value * getResources().getDisplayMetrics().density);
     }
 
-    private void updateApiKeyStatus() {
+    private void updateConnectionInfo() {
         if (hostMode) {
-            String label = hostStore.getSessionTitle();
-            if (TextUtils.isEmpty(label)) {
-                label = hostStore.getSessionId();
-            }
-            binding.tvApiKeyStatus.setText(getString(R.string.b_host_mode, label));
+            binding.tvDrawerMode.setText(getString(R.string.b_host_mode, hostStore.getHost()));
             return;
         }
-        binding.tvApiKeyStatus.setText(apiKeyStore.hasApiKey()
+        binding.tvDrawerMode.setText(apiKeyStore.hasApiKey()
                 ? R.string.api_key_is_set
                 : R.string.api_key_not_set);
+    }
+
+    private String sessionLabel() {
+        if (!hostMode) {
+            return getString(R.string.chat_title);
+        }
+        String title = hostStore.getSessionTitle();
+        return TextUtils.isEmpty(title) ? hostStore.getSessionId() : title;
+    }
+
+    private void openSessionsDrawer() {
+        binding.drawerRoot.openDrawer(binding.drawerPanel);
+    }
+
+    private void refreshSessions() {
+        if (!hostMode || !hostStore.isReady()) {
+            drawerSessionAdapter.submitList(Collections.emptyList(), "");
+            binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+            return;
+        }
+        String host = hostStore.getHost();
+        String token = hostStore.getToken();
+        new Thread(() -> {
+            DshHostClient client = new DshHostClient(host, token);
+            try {
+                List<DshSessionSummary> sessions = client.listSessions();
+                runOnUiThread(() -> {
+                    drawerSessionAdapter.submitList(sessions, hostStore.getSessionId());
+                    binding.tvDrawerEmpty.setVisibility(
+                            sessions.isEmpty() ? View.VISIBLE : View.GONE);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        getString(R.string.b_host_load_failed, error.getMessage()),
+                        Toast.LENGTH_LONG).show());
+            } finally {
+                client.close();
+            }
+        }, "dsh-drawer-sessions").start();
+    }
+
+    private void onSessionSelected(DshSessionSummary session) {
+        String sessionId = session.getSessionId();
+        if (TextUtils.equals(sessionId, hostStore.getSessionId())) {
+            binding.drawerRoot.closeDrawer(binding.drawerPanel);
+            return;
+        }
+        String title = session.getTitle().isEmpty() ? sessionId : session.getTitle();
+        hostStore.save(hostStore.getHost(), hostStore.getToken(), sessionId, title);
+        binding.drawerRoot.closeDrawer(binding.drawerPanel);
+        resetChatState();
+        recreate();
     }
 }

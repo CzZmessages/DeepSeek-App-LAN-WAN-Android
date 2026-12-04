@@ -4,7 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.czz.dsh_app.chat.ChatMessage;
+import com.czz.dsh_app.model.ChatMessage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 

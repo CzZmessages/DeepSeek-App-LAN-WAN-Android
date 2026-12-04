@@ -4,11 +4,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.czz.dsh_app.chat.ApprovalDecision;
-import com.czz.dsh_app.chat.ApprovalRequest;
-import com.czz.dsh_app.chat.ChatError;
-import com.czz.dsh_app.chat.ChatMessage;
-import com.czz.dsh_app.chat.ChatRequest;
+import com.czz.dsh_app.model.ApprovalDecision;
+import com.czz.dsh_app.model.ApprovalRequest;
+import com.czz.dsh_app.model.ChatError;
+import com.czz.dsh_app.model.ChatMessage;
+import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.chat.ChatTransport;
 
 import org.junit.Assume;

@@ -1,4 +1,4 @@
-package com.czz.dsh_app.net;
+package com.czz.dsh_app.model;
 
 /** One Session row returned by the DSH Host {@code session/list} endpoint. */
 public final class DshSessionSummary {

@@ -3,9 +3,9 @@ package com.czz.dsh_app.net;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.czz.dsh_app.chat.ChatError;
-import com.czz.dsh_app.chat.ChatMessage;
-import com.czz.dsh_app.chat.ChatRequest;
+import com.czz.dsh_app.model.ChatError;
+import com.czz.dsh_app.model.ChatMessage;
+import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.chat.ChatTransport;
 
 import org.junit.Assume;

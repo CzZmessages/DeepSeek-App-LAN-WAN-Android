@@ -7,7 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.czz.dsh_app.R;
-import com.czz.dsh_app.chat.ChatMessage;
+import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.databinding.ItemMessageBinding;
 
 import java.util.ArrayList;

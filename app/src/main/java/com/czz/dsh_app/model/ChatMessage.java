@@ -1,4 +1,4 @@
-package com.czz.dsh_app.chat;
+package com.czz.dsh_app.model;
 
 import java.util.UUID;
 

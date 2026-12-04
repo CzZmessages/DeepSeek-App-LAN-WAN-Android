@@ -1,4 +1,13 @@
-package com.czz.dsh_app.chat;
+package com.czz.dsh_app.viewmodel;
+
+import com.czz.dsh_app.chat.ChatTransport;
+import com.czz.dsh_app.chat.ToolMessageFormat;
+import com.czz.dsh_app.model.ApprovalDecision;
+import com.czz.dsh_app.model.ApprovalRequest;
+import com.czz.dsh_app.model.ChatError;
+import com.czz.dsh_app.model.ChatMessage;
+import com.czz.dsh_app.model.ChatRequest;
+import com.czz.dsh_app.model.ChatUiState;
 
 import android.os.Handler;
 import android.os.Looper;

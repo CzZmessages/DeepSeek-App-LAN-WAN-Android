@@ -1,4 +1,4 @@
-package com.czz.dsh_app.chat;
+package com.czz.dsh_app.model;
 
 /**
  * 统一错误模型。A/B 两条 transport 都只抛这一种错误，UI 不解析 HTTP 细节。

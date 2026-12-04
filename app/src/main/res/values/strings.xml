@@ -9,6 +9,9 @@
     <string name="api_key_saved">API Key 已保存</string>
     <string name="api_key_save">保存</string>
     <string name="chat_title">DSH Chat</string>
+    <string name="drawer_title">会话</string>
+    <string name="drawer_no_sessions">暂无会话</string>
+    <string name="menu_open_sessions">打开会话列表</string>
     <string name="chat_input_hint">输入一句话…</string>
     <string name="chat_send">发送</string>
     <string name="chat_stop">停止</string>

@@ -1,4 +1,4 @@
-package com.czz.dsh_app.chat;
+package com.czz.dsh_app.model;
 
 /**
  * Host 请求用户批准一次工具调用的只读快照。
