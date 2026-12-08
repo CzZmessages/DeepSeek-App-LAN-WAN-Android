@@ -38,12 +38,24 @@ public final class DshHostClient implements Closeable {
     private final OkHttpClient http;
     private final HttpUrl baseUrl;
     private final String token;
+    private final boolean preAuthenticated;
     private String cookie;
     private String interactions;
 
     public DshHostClient(String baseUrl, String token) {
+        this(baseUrl, token, null, false);
+    }
+
+    /** 扫码模式：直接使用浏览器会话 Cookie，不再通过 /connect 换 token。 */
+    public static DshHostClient withCookie(String baseUrl, String cookie) {
+        return new DshHostClient(baseUrl, "", cookie, true);
+    }
+
+    private DshHostClient(String baseUrl, String token, String cookie, boolean preAuthenticated) {
         this.baseUrl = HttpUrl.get(requireTrailingSlash(baseUrl));
         this.token = token;
+        this.cookie = cookie;
+        this.preAuthenticated = preAuthenticated;
         this.http = new OkHttpClient.Builder()
                 .followRedirects(false)
                 .connectTimeout(10, TimeUnit.SECONDS)
@@ -55,6 +67,9 @@ public final class DshHostClient implements Closeable {
     /** Ensures an API Cookie exists; does not downgrade an existing {@code answer} peer. */
     public synchronized void connect() throws IOException {
         if (cookie == null) {
+            if (preAuthenticated) {
+                throw new IOException("DSH 登录 Cookie 已失效，请重新扫码");
+            }
             exchange("none");
         }
     }
@@ -64,6 +79,13 @@ public final class DshHostClient implements Closeable {
      * {@code answer} is required for Remote Event waterfalls such as approval/request.
      */
     public synchronized void connect(String interactions) throws IOException {
+        if (preAuthenticated) {
+            if (cookie == null) {
+                throw new IOException("DSH 登录 Cookie 已失效，请重新扫码");
+            }
+            this.interactions = interactions;
+            return;
+        }
         if (cookie != null && interactions.equals(this.interactions)) {
             return;
         }
@@ -209,8 +231,10 @@ public final class DshHostClient implements Closeable {
 
     /** The API Peer (and its Cookie) dies with the mux socket, so a later send must reconnect. */
     public synchronized void invalidateSession() {
-        cookie = null;
-        interactions = null;
+        if (!preAuthenticated) {
+            cookie = null;
+            interactions = null;
+        }
     }
 
     /** Opens one bounded {@code session/follow}, returns its snapshot, then cancels the socket. */

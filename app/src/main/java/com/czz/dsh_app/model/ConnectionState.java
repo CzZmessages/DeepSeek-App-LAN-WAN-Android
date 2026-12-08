@@ -15,6 +15,8 @@ public enum ConnectionState {
     DISCONNECTED,
     /** Host 返回 401：token 失效或未授权。 */
     AUTH_FAILED,
+    /** 已扫码/已填 token，但还没有选择会话（等用户在抽屉里点一个）。 */
+    NEED_SESSION,
     /** 其它错误（协议、服务端异常等）。 */
     ERROR
 }

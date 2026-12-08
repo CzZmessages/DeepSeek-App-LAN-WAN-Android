@@ -31,4 +31,8 @@ public final class ApiKeyStore {
         String normalized = apiKey == null ? "" : apiKey.trim();
         prefs.edit().putString(KEY_API_KEY, normalized).apply();
     }
+
+    public void clear() {
+        prefs.edit().remove(KEY_API_KEY).apply();
+    }
 }

@@ -53,6 +53,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private MessageAdapter messageAdapter;
     private DrawerSessionAdapter drawerSessionAdapter;
     private ConnectionState connectionState = ConnectionState.NOT_CONFIGURED;
+    /** 跨 recreate 传递：设置页返回“已登录但未选会话”时，回主界面自动打开抽屉。 */
+    private static boolean pendingOpenDrawer;
 
     @Override
     protected ActivityMainBinding inflateBinding() {
@@ -99,6 +101,9 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                     if (result.getResultCode() != RESULT_OK) {
                         return;
                     }
+                    Intent data = result.getData();
+                    pendingOpenDrawer = data != null
+                            && data.getBooleanExtra(SettingsActivity.EXTRA_NEED_SESSION, false);
                     if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
                         binding.drawerRoot.closeDrawer(binding.drawerPanel, false);
                     }
@@ -115,14 +120,20 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         // connection state; only a fresh ViewModel (initial launch / settings round-trip)
         // needs its initial state derived from the current configuration.
         if (chatViewModel.getConnection().getValue() == ConnectionState.NOT_CONFIGURED) {
-            if (hostMode) {
+            if (hostStore.isEnabled() && hostStore.hasCredentials()
+                    && TextUtils.isEmpty(hostStore.getSessionId())) {
+                chatViewModel.setConnection(ConnectionState.NEED_SESSION);
+            } else if (hostMode) {
                 chatViewModel.setConnection(ConnectionState.CONNECTING);
             } else if (apiKeyStore.hasApiKey()) {
                 chatViewModel.setConnection(ConnectionState.READY);
             }
         }
         binding.drawerRoot.post(() -> {
-            if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
+            if (pendingOpenDrawer) {
+                pendingOpenDrawer = false;
+                openSessionsDrawer();
+            } else if (binding.drawerRoot.isDrawerOpen(binding.drawerPanel)) {
                 refreshSessions();
             }
         });
@@ -133,10 +144,17 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private ChatTransport createTransport() {
         if (hostMode) {
             return new DshHostTransport(
-                    new DshHostClient(hostStore.getHost(), hostStore.getToken()),
+                    createHostClient(hostStore.getHost(), hostStore.getToken(), hostStore.getCookie()),
                     hostStore.getSessionId());
         }
         return new DeepSeekDirectTransport(apiKeyStore);
+    }
+
+    /** 扫码登录用 Cookie，手填用 token；两者都有时以 Cookie 为准（Cookie 与 authority 绑定）。 */
+    private static DshHostClient createHostClient(String host, String token, String cookie) {
+        return TextUtils.isEmpty(cookie)
+                ? new DshHostClient(host, token)
+                : DshHostClient.withCookie(host, cookie);
     }
 
     @Override
@@ -152,7 +170,13 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
             resetChatState();
             recreate();
         });
-        binding.btnConnectionSettings.setOnClickListener(v -> openSettings());
+        binding.btnConnectionSettings.setOnClickListener(v -> {
+            if (connectionState == ConnectionState.NEED_SESSION) {
+                openSessionsDrawer();
+            } else {
+                openSettings();
+            }
+        });
         binding.btnSend.setOnClickListener(v -> sendCurrentInput());
         binding.btnStop.setOnClickListener(v -> chatViewModel.cancel());
         binding.btnApprovalAllow.setOnClickListener(v ->
@@ -194,6 +218,10 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void sendCurrentInput() {
+        if (connectionState == ConnectionState.NEED_SESSION) {
+            openSessionsDrawer();
+            return;
+        }
         if (connectionState == ConnectionState.NOT_CONFIGURED
                 || connectionState == ConnectionState.AUTH_FAILED
                 || (!hostMode && !apiKeyStore.hasApiKey())
@@ -266,7 +294,9 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         ChatUiState state = chatViewModel.getState().getValue();
         boolean canSend = state != null && state.canSend();
         boolean hasText = !binding.etInput.getText().toString().trim().isEmpty();
-        binding.btnSend.setEnabled(canSend && hasText);
+        boolean needSession = connectionState == ConnectionState.NEED_SESSION;
+        binding.etInput.setEnabled(!needSession);
+        binding.btnSend.setEnabled(canSend && hasText && !needSession);
     }
 
     private String statusText(ChatUiState state) {
@@ -311,6 +341,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
             return;
         }
         boolean needsConfig = connectionState == ConnectionState.NOT_CONFIGURED;
+        boolean needSession = connectionState == ConnectionState.NEED_SESSION;
         binding.cardEmptyA.setVisibility(needsConfig ? View.VISIBLE : View.GONE);
         binding.cardEmptyB.setVisibility(needsConfig ? View.VISIBLE : View.GONE);
         if (needsConfig) {
@@ -321,7 +352,11 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         boolean canRetry = connectionState == ConnectionState.DISCONNECTED
                 || connectionState == ConnectionState.AUTH_FAILED
                 || connectionState == ConnectionState.ERROR;
-        binding.connectionActions.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+        binding.connectionActions.setVisibility(canRetry || needSession ? View.VISIBLE : View.GONE);
+        binding.btnRetry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+        binding.btnConnectionSettings.setText(needSession
+                ? R.string.empty_action_open_sessions
+                : R.string.connection_open_settings);
     }
 
     private CharSequence subtitleText(ChatUiState state) {
@@ -337,6 +372,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 return getString(R.string.connection_disconnected);
             case AUTH_FAILED:
                 return getString(R.string.connection_auth_failed);
+            case NEED_SESSION:
+                return getString(R.string.chat_status_need_session);
             case ERROR:
                 return getString(R.string.connection_error);
             case READY:
@@ -351,6 +388,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 return getString(R.string.connection_disconnected);
             case AUTH_FAILED:
                 return getString(R.string.connection_auth_failed);
+            case NEED_SESSION:
+                return getString(R.string.empty_title_need_session);
             case ERROR:
                 return getString(R.string.connection_error);
             case CONNECTING:
@@ -372,7 +411,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void updateConnectionInfo() {
-        if (hostMode) {
+        if (hostMode || (hostStore.isEnabled() && hostStore.hasCredentials())) {
             binding.tvDrawerMode.setText(getString(R.string.b_host_mode, hostStore.getHost()));
             return;
         }
@@ -394,7 +433,9 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void refreshSessions() {
-        if (!hostMode || !hostStore.isReady()) {
+        boolean hostConfigured = hostMode
+                || (hostStore.isEnabled() && hostStore.hasCredentials());
+        if (!hostConfigured) {
             drawerSessionAdapter.submitList(Collections.emptyList(), "");
             binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions_a);
             binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
@@ -404,8 +445,9 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
         String host = hostStore.getHost();
         String token = hostStore.getToken();
+        String cookie = hostStore.getCookie();
         new Thread(() -> {
-            DshHostClient client = new DshHostClient(host, token);
+            DshHostClient client = createHostClient(host, token, cookie);
             try {
                 List<DshSessionSummary> sessions = client.listSessions();
                 runOnUiThread(() -> {
@@ -439,7 +481,11 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
             return;
         }
         String title = session.getTitle().isEmpty() ? sessionId : session.getTitle();
-        hostStore.save(hostStore.getHost(), hostStore.getToken(), sessionId, title);
+        if (TextUtils.isEmpty(hostStore.getCookie())) {
+            hostStore.save(hostStore.getHost(), hostStore.getToken(), sessionId, title);
+        } else {
+            hostStore.saveCookie(hostStore.getHost(), hostStore.getCookie(), sessionId, title);
+        }
         binding.drawerRoot.closeDrawer(binding.drawerPanel);
         resetChatState();
         recreate();
