@@ -141,9 +141,13 @@ public final class DshHostClient implements Closeable {
                     item.get("sessionId").getAsString(),
                     readTitle(item),
                     item.has("cwd") && !item.get("cwd").isJsonNull() ? item.get("cwd").getAsString() : "",
-                    item.has("running") && item.get("running").getAsBoolean()));
+                    item.has("running") && item.get("running").getAsBoolean(),
+                    item.has("updatedAt") && !item.get("updatedAt").isJsonNull()
+                            ? item.get("updatedAt").getAsLong() : 0L,
+                    item.has("parentSessionId") && !item.get("parentSessionId").isJsonNull()
+                            ? item.get("parentSessionId").getAsString() : ""));
         }
-        return sessions;
+        return SessionListOrdering.forDrawer(sessions);
     }
 
     /** Creates a new Host Session rooted at {@code cwd}. */

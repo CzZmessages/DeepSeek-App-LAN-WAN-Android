@@ -56,6 +56,12 @@ public final class DrawerSessionAdapter extends RecyclerView.Adapter<DrawerSessi
             title = title + " · 运行中";
         }
         holder.binding.tvSessionTitle.setText(title);
+        String when = RelativeTime.format(session.getUpdatedAt());
+        holder.binding.tvSessionTime.setText(when);
+        holder.binding.tvSessionTime.setVisibility(
+                when.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        holder.binding.tvSessionTime.setTextColor(MaterialColors.getColor(holder.itemView,
+                com.google.android.material.R.attr.colorOnSurfaceVariant));
 
         boolean selected = session.getSessionId().equals(selectedSessionId);
         holder.binding.tvSessionTitle.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);

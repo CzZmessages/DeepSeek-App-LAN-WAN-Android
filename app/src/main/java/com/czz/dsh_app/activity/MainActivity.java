@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -20,6 +21,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.czz.dsh_app.R;
+import com.czz.dsh_app.data.ConversationStore;
 import com.czz.dsh_app.model.ApprovalDecision;
 import com.czz.dsh_app.model.ApprovalRequest;
 import com.czz.dsh_app.model.ChatError;
@@ -27,6 +29,7 @@ import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.chat.ChatTransport;
 import com.czz.dsh_app.model.ChatUiState;
 import com.czz.dsh_app.model.ConnectionState;
+import com.czz.dsh_app.model.ConversationSummary;
 import com.czz.dsh_app.viewmodel.ChatViewModel;
 import com.czz.dsh_app.config.ApiKeyStore;
 import com.czz.dsh_app.config.BHostStore;
@@ -35,12 +38,12 @@ import com.czz.dsh_app.net.DeepSeekDirectTransport;
 import com.czz.dsh_app.net.DshHostClient;
 import com.czz.dsh_app.net.DshHostTransport;
 import com.czz.dsh_app.model.DshSessionSummary;
+import com.czz.dsh_app.ui.ConversationAdapter;
 import com.czz.dsh_app.ui.DrawerSessionAdapter;
 import com.czz.dsh_app.ui.MessageAdapter;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 public class MainActivity extends BaseActivity<ActivityMainBinding> {
@@ -52,6 +55,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private ChatViewModel chatViewModel;
     private MessageAdapter messageAdapter;
     private DrawerSessionAdapter drawerSessionAdapter;
+    private ConversationAdapter conversationAdapter;
     private ConnectionState connectionState = ConnectionState.NOT_CONFIGURED;
     /** 跨 recreate 传递：设置页返回“已登录但未选会话”时，回主界面自动打开抽屉。 */
     private static boolean pendingOpenDrawer;
@@ -78,6 +82,17 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.tvStreaming.setVisibility(View.GONE);
 
         drawerSessionAdapter = new DrawerSessionAdapter(this::onSessionSelected);
+        conversationAdapter = new ConversationAdapter(new ConversationAdapter.Listener() {
+            @Override
+            public void onOpen(ConversationSummary conversation) {
+                onConversationSelected(conversation);
+            }
+
+            @Override
+            public void onMenu(ConversationSummary conversation) {
+                onConversationMenu(conversation);
+            }
+        });
         binding.rvSessions.setLayoutManager(new LinearLayoutManager(this));
         binding.rvSessions.setAdapter(drawerSessionAdapter);
         binding.drawerRoot.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
@@ -111,11 +126,15 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                     resetChatState();
                     recreate();
                 });
+        ConversationStore conversationStore = isAMode()
+                ? ConversationStore.forContext(this) : null;
         chatViewModel = new ViewModelProvider(this,
-                new ChatViewModel.Factory(this::createTransport))
+                new ChatViewModel.Factory(this::createTransport, conversationStore))
                 .get(ChatViewModel.class);
         chatViewModel.getState().observe(this, this::render);
         chatViewModel.getConnection().observe(this, this::renderConnection);
+        chatViewModel.getConversations().observe(this, this::renderConversationList);
+        applyDrawerForMode();
         // A ViewModel kept across recreation (rotation) already carries the real
         // connection state; only a fresh ViewModel (initial launch / settings round-trip)
         // needs its initial state derived from the current configuration.
@@ -162,6 +181,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.toolbar.setNavigationOnClickListener(v -> openSessionsDrawer());
         binding.toolbar.setOnClickListener(v -> openSessionsDrawer());
         binding.btnDrawerSettings.setOnClickListener(v -> openSettings());
+        binding.btnDrawerNew.setOnClickListener(v -> startNewConversation());
         binding.btnEmptyA.setOnClickListener(v -> openSettings());
         binding.btnEmptyB.setOnClickListener(v -> openSettings());
         binding.cardEmptyA.setOnClickListener(v -> openSettings());
@@ -243,6 +263,9 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }
 
         binding.toolbar.setTitle(sessionLabel());
+        if (isAMode() && conversationAdapter != null) {
+            conversationAdapter.setSelected(chatViewModel.getCurrentConversationId());
+        }
         binding.toolbar.setSubtitle(subtitleText(state));
         binding.btnStop.setVisibility(state.canCancel() ? View.VISIBLE : View.GONE);
         renderApproval(state.getPendingApproval());
@@ -411,7 +434,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void updateConnectionInfo() {
-        if (hostMode || (hostStore.isEnabled() && hostStore.hasCredentials())) {
+        if (!isAMode()) {
             binding.tvDrawerMode.setText(getString(R.string.b_host_mode, hostStore.getHost()));
             return;
         }
@@ -420,9 +443,16 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 : R.string.api_key_not_set);
     }
 
+    /** A 模式：Host 没有启用/凭据。注意 NEED_SESSION 仍是 B 模式。 */
+    private boolean isAMode() {
+        return !(hostStore.isEnabled() && hostStore.hasCredentials());
+    }
+
     private String sessionLabel() {
-        if (!hostMode) {
-            return getString(R.string.chat_title);
+        if (isAMode()) {
+            String title = chatViewModel == null
+                    ? "" : chatViewModel.getCurrentConversationTitle();
+            return TextUtils.isEmpty(title) ? getString(R.string.chat_title) : title;
         }
         String title = hostStore.getSessionTitle();
         return TextUtils.isEmpty(title) ? hostStore.getSessionId() : title;
@@ -433,12 +463,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     }
 
     private void refreshSessions() {
-        boolean hostConfigured = hostMode
-                || (hostStore.isEnabled() && hostStore.hasCredentials());
-        if (!hostConfigured) {
-            drawerSessionAdapter.submitList(Collections.emptyList(), "");
-            binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions_a);
-            binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+        if (isAMode()) {
+            refreshLocalSessions();
             return;
         }
         binding.tvDrawerEmpty.setText(R.string.drawer_sessions_loading);
@@ -489,5 +515,104 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.drawerRoot.closeDrawer(binding.drawerPanel);
         resetChatState();
         recreate();
+    }
+
+    // ---- A 模式本地会话抽屉 ----
+
+    private void applyDrawerForMode() {
+        if (isAMode()) {
+            binding.rvSessions.setAdapter(conversationAdapter);
+            binding.btnDrawerNew.setVisibility(View.VISIBLE);
+        } else {
+            binding.rvSessions.setAdapter(drawerSessionAdapter);
+            binding.btnDrawerNew.setVisibility(View.GONE);
+        }
+    }
+
+    private void refreshLocalSessions() {
+        binding.tvDrawerEmpty.setText(R.string.drawer_sessions_loading);
+        binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+        chatViewModel.refreshConversations();
+    }
+
+    private void renderConversationList(List<ConversationSummary> summaries) {
+        if (conversationAdapter == null || chatViewModel == null || !isAMode()) {
+            return;
+        }
+        conversationAdapter.submitList(summaries, chatViewModel.getCurrentConversationId());
+        if (summaries == null || summaries.isEmpty()) {
+            binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions);
+            binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
+        } else {
+            binding.tvDrawerEmpty.setVisibility(View.GONE);
+        }
+    }
+
+    private void startNewConversation() {
+        chatViewModel.newConversation();
+        binding.drawerRoot.closeDrawer(binding.drawerPanel);
+        binding.toolbar.setTitle(sessionLabel());
+        updateSendEnabled();
+    }
+
+    private void onConversationSelected(ConversationSummary conversation) {
+        if (TextUtils.equals(conversation.getId(),
+                chatViewModel.getCurrentConversationId())) {
+            binding.drawerRoot.closeDrawer(binding.drawerPanel);
+            return;
+        }
+        chatViewModel.openConversation(conversation.getId());
+        binding.drawerRoot.closeDrawer(binding.drawerPanel);
+    }
+
+    private void onConversationMenu(ConversationSummary conversation) {
+        String title = conversation.getTitle().isEmpty()
+                ? getString(R.string.conversation_untitled)
+                : conversation.getTitle();
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setItems(new String[]{
+                        getString(R.string.conversation_rename),
+                        getString(R.string.conversation_delete)},
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                showRenameDialog(conversation);
+                            } else {
+                                confirmDeleteConversation(conversation);
+                            }
+                        })
+                .setNegativeButton(R.string.b_cancel, null)
+                .show();
+    }
+
+    private void showRenameDialog(ConversationSummary conversation) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(R.string.conversation_rename_hint);
+        input.setText(conversation.getTitle());
+        input.setSelection(input.getText().length());
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        input.setPadding(padding, padding, padding, padding);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.conversation_rename)
+                .setView(input)
+                .setPositiveButton(R.string.api_key_save, (dialog, which) ->
+                        chatViewModel.renameConversation(
+                                conversation.getId(), input.getText().toString()))
+                .setNegativeButton(R.string.b_cancel, null)
+                .show();
+    }
+
+    private void confirmDeleteConversation(ConversationSummary conversation) {
+        String title = conversation.getTitle().isEmpty()
+                ? getString(R.string.conversation_untitled)
+                : conversation.getTitle();
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.conversation_delete)
+                .setMessage(getString(R.string.conversation_delete_message, title))
+                .setPositiveButton(R.string.conversation_delete, (dialog, which) ->
+                        chatViewModel.deleteConversation(conversation.getId()))
+                .setNegativeButton(R.string.b_cancel, null)
+                .show();
     }
 }

@@ -102,4 +102,11 @@
     <string name="chat_status_need_session">请选择会话</string>
     <string name="empty_title_need_session">已登录，请选择会话</string>
     <string name="empty_action_open_sessions">打开会话列表</string>
+    <string name="conversation_new">＋ 新建会话</string>
+    <string name="conversation_untitled">新会话</string>
+    <string name="conversation_rename">重命名</string>
+    <string name="conversation_delete">删除</string>
+    <string name="conversation_delete_message">删除「%1$s」后不可恢复。</string>
+    <string name="conversation_more">更多操作</string>
+    <string name="conversation_rename_hint">会话标题</string>
 </resources>

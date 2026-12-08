@@ -2,6 +2,7 @@ package com.czz.dsh_app.viewmodel;
 
 import com.czz.dsh_app.chat.ChatTransport;
 import com.czz.dsh_app.chat.ToolMessageFormat;
+import com.czz.dsh_app.data.ConversationStore;
 import com.czz.dsh_app.model.ApprovalDecision;
 import com.czz.dsh_app.model.ApprovalRequest;
 import com.czz.dsh_app.model.ChatError;
@@ -9,6 +10,8 @@ import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.model.ChatUiState;
 import com.czz.dsh_app.model.ConnectionState;
+import com.czz.dsh_app.model.Conversation;
+import com.czz.dsh_app.model.ConversationSummary;
 
 import android.os.Handler;
 import android.os.Looper;
@@ -19,10 +22,13 @@ import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -32,18 +38,41 @@ import java.util.function.Supplier;
  */
 public final class ChatViewModel extends ViewModel {
 
+    public static final String UNTITLED_CONVERSATION = "新会话";
+
     private final ChatTransport transport;
+    private final ConversationStore conversationStore;
+    private final ExecutorService ioExecutor;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger generation = new AtomicInteger();
     private final MutableLiveData<ChatUiState> state =
             new MutableLiveData<>(ChatUiState.idle());
     private final MutableLiveData<ConnectionState> connection =
             new MutableLiveData<>(ConnectionState.NOT_CONFIGURED);
+    private final MutableLiveData<List<ConversationSummary>> conversations =
+            new MutableLiveData<>(Collections.emptyList());
     private final Map<String, ToolInfo> toolCalls = new HashMap<>();
+    private String conversationId = "";
+    private String conversationTitle = "";
 
     public ChatViewModel(ChatTransport transport) {
+        this(transport, null);
+    }
+
+    /**
+     * @param conversationStore A 模式传本地存储；B 模式传 null，抽屉仍用 Host 会话列表
+     */
+    public ChatViewModel(ChatTransport transport, ConversationStore conversationStore) {
         this.transport = transport;
+        this.conversationStore = conversationStore;
+        this.ioExecutor = conversationStore == null
+                ? null
+                : Executors.newSingleThreadExecutor();
         loadHistory();
+        if (conversationStore != null) {
+            restoreLastConversation();
+            refreshConversations();
+        }
     }
 
     private void loadHistory() {
@@ -103,6 +132,204 @@ public final class ChatViewModel extends ViewModel {
         }
     }
 
+    // ---- A 模式本地会话 ----
+
+    private void restoreLastConversation() {
+        int loadGeneration = generation.get();
+        ioExecutor.execute(() -> {
+            Conversation last = conversationStore.loadLast();
+            if (last == null) {
+                return;
+            }
+            mainHandler.post(() -> {
+                if (generation.get() != loadGeneration) {
+                    return;
+                }
+                ChatUiState current = state.getValue();
+                if (current == null || current.isBusy()
+                        || !current.getMessages().isEmpty()) {
+                    return;
+                }
+                applyConversation(last);
+            });
+        });
+    }
+
+    private void applyConversation(Conversation conversation) {
+        conversationId = conversation.getId();
+        conversationTitle = conversation.getTitle().isEmpty()
+                ? UNTITLED_CONVERSATION : conversation.getTitle();
+        state.setValue(new ChatUiState(
+                ChatUiState.Status.COMPLETED,
+                conversation.getMessages(),
+                null,
+                null,
+                null));
+    }
+
+    /** 抽屉数据：后台读，主线程提交。 */
+    public void refreshConversations() {
+        if (conversationStore == null) {
+            return;
+        }
+        ioExecutor.execute(() -> {
+            List<ConversationSummary> summaries = conversationStore.list();
+            mainHandler.post(() -> conversations.setValue(summaries));
+        });
+    }
+
+    public LiveData<List<ConversationSummary>> getConversations() {
+        return conversations;
+    }
+
+    public String getCurrentConversationId() {
+        return conversationId;
+    }
+
+    public String getCurrentConversationTitle() {
+        return conversationTitle;
+    }
+
+    /** 新建空会话：清空界面，不落盘（发第一条消息时才写文件）。 */
+    public void newConversation() {
+        if (conversationStore == null) {
+            return;
+        }
+        ChatUiState current = state.getValue();
+        if (current != null && current.isBusy()) {
+            cancel();
+        }
+        generation.incrementAndGet();
+        toolCalls.clear();
+        conversationId = UUID.randomUUID().toString();
+        conversationTitle = UNTITLED_CONVERSATION;
+        state.setValue(ChatUiState.idle());
+        String openedId = conversationId;
+        ioExecutor.execute(() -> conversationStore.setLastOpened(openedId));
+    }
+
+    public void openConversation(String id) {
+        if (conversationStore == null || id == null || id.isEmpty()
+                || id.equals(conversationId)) {
+            return;
+        }
+        ChatUiState current = state.getValue();
+        if (current != null && current.isBusy()) {
+            cancel();
+        }
+        int loadGeneration = generation.incrementAndGet();
+        toolCalls.clear();
+        ioExecutor.execute(() -> {
+            Conversation conversation = conversationStore.load(id);
+            if (conversation == null) {
+                return;
+            }
+            conversationStore.setLastOpened(id);
+            mainHandler.post(() -> {
+                if (generation.get() != loadGeneration) {
+                    return;
+                }
+                applyConversation(conversation);
+            });
+        });
+    }
+
+    public void renameConversation(String id, String title) {
+        if (conversationStore == null || id == null) {
+            return;
+        }
+        String safeTitle = title == null ? "" : title.trim();
+        if (safeTitle.isEmpty()) {
+            return;
+        }
+        ioExecutor.execute(() -> {
+            conversationStore.rename(id, safeTitle);
+            List<ConversationSummary> summaries = conversationStore.list();
+            mainHandler.post(() -> {
+                conversations.setValue(summaries);
+                if (id.equals(conversationId)) {
+                    conversationTitle = safeTitle;
+                    // 触发一次观察，让工具栏标题立即刷新
+                    ChatUiState currentState = state.getValue();
+                    if (currentState != null) {
+                        state.setValue(currentState.withMessages(currentState.getMessages()));
+                    }
+                }
+            });
+        });
+    }
+
+    public void deleteConversation(String id) {
+        if (conversationStore == null || id == null) {
+            return;
+        }
+        if (id.equals(conversationId)) {
+            ChatUiState currentState = state.getValue();
+            if (currentState != null && currentState.isBusy()) {
+                // 先停掉在途请求，避免它 finish 时把已删会话重新写回
+                cancel();
+            }
+        }
+        boolean deletingCurrent = id.equals(conversationId);
+        int deleteGeneration = generation.get();
+        ioExecutor.execute(() -> {
+            conversationStore.delete(id);
+            Conversation fallback = conversationStore.loadLast();
+            List<ConversationSummary> summaries = conversationStore.list();
+            mainHandler.post(() -> {
+                conversations.setValue(summaries);
+                if (!deletingCurrent || generation.get() != deleteGeneration) {
+                    return;
+                }
+                if (fallback != null) {
+                    applyConversation(fallback);
+                } else {
+                    newConversation();
+                }
+            });
+        });
+    }
+
+    private void persistMessages(List<ChatMessage> messages) {
+        if (conversationStore == null || ioExecutor == null) {
+            return;
+        }
+        List<ChatMessage> filtered = new ArrayList<>();
+        for (ChatMessage message : messages) {
+            if (message.getRole() == ChatMessage.Role.TOOL) {
+                continue;
+            }
+            filtered.add(message.finish());
+        }
+        if (filtered.isEmpty()) {
+            return;
+        }
+        ensureConversation();
+        if (conversationTitle.isEmpty()
+                || UNTITLED_CONVERSATION.equals(conversationTitle)) {
+            String derived = Conversation.deriveTitle(filtered);
+            if (!derived.isEmpty()) {
+                conversationTitle = derived;
+            }
+        }
+        final Conversation conversation = new Conversation(
+                conversationId, conversationTitle, System.currentTimeMillis(), filtered);
+        ioExecutor.execute(() -> {
+            conversationStore.save(conversation);
+            List<ConversationSummary> summaries = conversationStore.list();
+            mainHandler.post(() -> conversations.setValue(summaries));
+        });
+    }
+
+    private void ensureConversation() {
+        if (conversationId.isEmpty()) {
+            conversationId = UUID.randomUUID().toString();
+        }
+        if (conversationTitle.isEmpty()) {
+            conversationTitle = UNTITLED_CONVERSATION;
+        }
+    }
+
     public LiveData<ChatUiState> getState() {
         return state;
     }
@@ -149,6 +376,9 @@ public final class ChatViewModel extends ViewModel {
                 requestId,
                 current.getSessionId(),
                 null));
+
+        // 先落盘本轮 prompt：即使发送后立即被杀进程，上下文也不丢
+        persistMessages(requestMessages);
 
         ChatRequest request = new ChatRequest(current.getSessionId(), requestMessages);
         try {
@@ -386,6 +616,7 @@ public final class ChatViewModel extends ViewModel {
                 null,
                 current.getSessionId(),
                 error));
+        persistMessages(messages);
     }
 
     private void runIfCurrent(int requestGeneration, Runnable action) {
@@ -401,21 +632,31 @@ public final class ChatViewModel extends ViewModel {
     protected void onCleared() {
         generation.incrementAndGet();
         transport.close();
+        if (ioExecutor != null) {
+            ioExecutor.shutdown();
+        }
     }
 
     public static final class Factory implements ViewModelProvider.Factory {
 
         private final Supplier<ChatTransport> transportSupplier;
+        private final ConversationStore conversationStore;
 
         public Factory(Supplier<ChatTransport> transportSupplier) {
+            this(transportSupplier, null);
+        }
+
+        public Factory(Supplier<ChatTransport> transportSupplier,
+                       ConversationStore conversationStore) {
             this.transportSupplier = transportSupplier;
+            this.conversationStore = conversationStore;
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public <T extends ViewModel> T create(Class<T> modelClass) {
             if (modelClass.isAssignableFrom(ChatViewModel.class)) {
-                return (T) new ChatViewModel(transportSupplier.get());
+                return (T) new ChatViewModel(transportSupplier.get(), conversationStore);
             }
             throw new IllegalArgumentException("Unknown ViewModel class: " + modelClass.getName());
         }
