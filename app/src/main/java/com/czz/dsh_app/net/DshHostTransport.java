@@ -9,6 +9,7 @@ import com.czz.dsh_app.model.ChatMessage;
 import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.chat.ChatTransport;
 import com.czz.dsh_app.chat.ToolMessageFormat;
+import com.czz.dsh_app.model.DshFollowSnapshot;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

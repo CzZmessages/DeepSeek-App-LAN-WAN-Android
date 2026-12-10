@@ -1,5 +1,6 @@
 package com.czz.dsh_app.net;
 
+import com.czz.dsh_app.model.DshFollowSnapshot;
 import com.czz.dsh_app.model.DshSessionSummary;
 
 import static org.junit.Assert.assertFalse;

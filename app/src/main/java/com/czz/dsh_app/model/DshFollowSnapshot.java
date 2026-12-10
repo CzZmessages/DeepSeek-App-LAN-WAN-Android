@@ -1,4 +1,4 @@
-package com.czz.dsh_app.net;
+package com.czz.dsh_app.model;
 
 import com.google.gson.JsonObject;
 
