@@ -45,6 +45,7 @@
 | 文档、计划、开发计划修订 | `11_cold_migration.md` | §6 文档修订 | `dsh-mobile-开发计划.md` 入库与 A/B 重排记录 |
 | 代码地图、architecture、要改哪里、导航、14 | `14_cold_map.md` | §1–§5 | 给“要改 X”用的导航页；2026-12-10 已建 |
 | dsh-Go、dsh-mobile-plugin、借鉴、Flutter、AGENTS.md、architecture.md | `跨天待办.md` / `工作摘要.md` | 借鉴 dsh-Go / 2026-12-10 | 借鉴工程组织，不抄 AGPL 代码 |
+| 插件、Host 插件、出站桥、relay、远程访问、桌面客户端、engines.dsh | `跨天待办.md` / `工作摘要.md` | 移动访问方向 / 2026-12-15 | 讨论中未拍板：轻量 Host 插件 + 出站桥（保留原生协议），插件跨 web/桌面共用同一 Host 机制、桌面版可能滞后 |
 
 ## 1. 状态与证据规则
 
