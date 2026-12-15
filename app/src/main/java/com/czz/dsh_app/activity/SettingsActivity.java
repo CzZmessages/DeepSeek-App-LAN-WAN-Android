@@ -224,7 +224,7 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
         binding.tvCredential.setVisibility(View.GONE);
         binding.etHost.setEnabled(true);
         binding.etToken.setEnabled(true);
-        binding.etToken.requestFocus();
+        binding.etToken.requestFocus()  ;
         renderStatus();
     }
 
