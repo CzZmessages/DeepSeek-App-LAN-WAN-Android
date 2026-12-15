@@ -74,6 +74,7 @@
 | 聊天渲染 / 流式显示 / 状态行 | `MainActivity.render`、`ui/MessageAdapter`、`item_message`、`ChatUiState` | activity + ui | `assembleDebug`；真机发一轮、停止、旋转（流式那条在 Activity 的单独 TextView） |
 | 审批卡片 | `MainActivity.renderApproval`、`ChatViewModel.answerApproval`、`DshHostTransport` 审批段、`ApprovalRequest` | activity + transport | 真机用 testOrder 触发审批，allow/reject 各一次；无 UI 单测 |
 | 连接与状态机 | `ChatViewModel` 的 `send/finish/loadHistory/connectionFor`、`ConnectionState`、`MainActivity.applyConnectionUi` | viewmodel（少量 activity） | 真机 401、断网、NEED_SESSION；状态机无直接单测 |
+| B 断网/切网恢复、同会话刷新 | `MainActivity.onSessionSelected`/`refreshSessions`、`ChatViewModel.resetChatState`、`DshHostTransport` 一轮生命周期 | activity + viewmodel | 真机：同会话点按重建历史、断网→回网→点当前会话、离线发送报错→恢复、抽屉失败点击重试（2026-12-15 已验） |
 | B 列表与排序 | `DshHostClient.listSessions`、`SessionListOrdering`、`DrawerSessionAdapter`、`RelativeTime` | net + ui | `SessionListOrderingTest`、`RelativeTimeTest`；真机抽屉顺序与相对时间 |
 | 设置页 | `SettingsActivity`、`BHostStore`、`activity_settings`、`strings` | activity + config | 真机扫码、手填 token、A/B 切换、清除；注意 `onScanned` 先 setText 再写 pendingCookie |
 | 扫码 | `ScanActivity`、`QrLogin`、CameraScan/zxing-lite 依赖 | activity + net | 真机 PC 生成二维码（约 2 分钟有效）；失败看 403 与 204 |
@@ -85,4 +86,4 @@
 - 不记行号、不贴大段代码、不写 token/密钥/Host 内网地址；需要证据的结论写 `工作摘要.md`，踩坑写 `13_cold_lessons.md`。
 - 借鉴 dsh-Go 的 `docs/architecture.md` 只限结构（要改什么 → 先读 → 验证），不抄代码/文案/品牌素材（AGPL-3.0）。
 - 地图与代码冲突：先停下指出冲突，确认是代码回归还是地图过期，再改对应一侧。
-- 一轮 B = 一次 follow 订阅；一轮结束 mux 关闭、Cookie 失效，所以“断网重连 / 同会话刷新”是独立主线，不要在本页假设长连接。
+- 一轮 B = 一次 follow 订阅；一轮结束 mux 关闭、Cookie 失效（token 模式）。断网/切网后点当前会话会 `resetChatState()+recreate()` 重建 transport 重连（2026-12-15 已实现），不要在本页假设长连接。

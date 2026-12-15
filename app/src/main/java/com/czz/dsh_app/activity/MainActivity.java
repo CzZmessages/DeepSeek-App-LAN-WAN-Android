@@ -45,6 +45,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
@@ -57,6 +58,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private DrawerSessionAdapter drawerSessionAdapter;
     private ConversationAdapter conversationAdapter;
     private ConnectionState connectionState = ConnectionState.NOT_CONFIGURED;
+    /** B 模式抽屉会话列表请求闸门：同一时刻只允许一个 session/list 在途。 */
+    private final AtomicBoolean loadingSessions = new AtomicBoolean(false);
     /** 跨 recreate 传递：设置页返回“已登录但未选会话”时，回主界面自动打开抽屉。 */
     private static boolean pendingOpenDrawer;
 
@@ -182,6 +185,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.toolbar.setOnClickListener(v -> openSessionsDrawer());
         binding.btnDrawerSettings.setOnClickListener(v -> openSettings());
         binding.btnDrawerNew.setOnClickListener(v -> startNewConversation());
+        // 抽屉空态/失败态文案可点击重试：B 模式重新拉 Host 列表，A 模式重读本地会话。
+        binding.tvDrawerEmpty.setOnClickListener(v -> refreshSessions());
         binding.btnEmptyA.setOnClickListener(v -> openSettings());
         binding.btnEmptyB.setOnClickListener(v -> openSettings());
         binding.cardEmptyA.setOnClickListener(v -> openSettings());
@@ -462,9 +467,16 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         binding.drawerRoot.openDrawer(binding.drawerPanel);
     }
 
+    /**
+     * 刷新抽屉会话列表：A 模式读本地会话，B 模式后台请求 Host 的 session/list。
+     * B 模式同一时刻只允许一个列表请求，避免连点“点击重试”造成并发刷新。
+     */
     private void refreshSessions() {
         if (isAMode()) {
             refreshLocalSessions();
+            return;
+        }
+        if (!loadingSessions.compareAndSet(false, true)) {
             return;
         }
         binding.tvDrawerEmpty.setText(R.string.drawer_sessions_loading);
@@ -477,6 +489,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
             try {
                 List<DshSessionSummary> sessions = client.listSessions();
                 runOnUiThread(() -> {
+                    loadingSessions.set(false);
                     drawerSessionAdapter.submitList(sessions, hostStore.getSessionId());
                     if (sessions.isEmpty()) {
                         binding.tvDrawerEmpty.setText(R.string.drawer_no_sessions);
@@ -487,7 +500,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
-                    binding.tvDrawerEmpty.setText(getString(R.string.b_host_load_failed,
+                    loadingSessions.set(false);
+                    binding.tvDrawerEmpty.setText(getString(R.string.b_host_load_failed_retry,
                             error.getMessage()));
                     binding.tvDrawerEmpty.setVisibility(View.VISIBLE);
                     Toast.makeText(this,
@@ -500,10 +514,21 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         }, "dsh-drawer-sessions").start();
     }
 
+    /**
+     * 点击抽屉里的会话。
+     * - 同会话：空闲时重建连接并刷新历史（断网恢复入口）；生成中只关抽屉，避免重建时取消正在跑的 turn。
+     * - 不同会话：保存选择并重建页面，由新的 ViewModel 拉取目标会话历史。
+     */
     private void onSessionSelected(DshSessionSummary session) {
         String sessionId = session.getSessionId();
         if (TextUtils.equals(sessionId, hostStore.getSessionId())) {
+            ChatUiState state = chatViewModel.getState().getValue();
+            boolean busy = state != null && state.isBusy();
             binding.drawerRoot.closeDrawer(binding.drawerPanel);
+            if (!busy) {
+                resetChatState();
+                recreate();
+            }
             return;
         }
         String title = session.getTitle().isEmpty() ? sessionId : session.getTitle();

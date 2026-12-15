@@ -47,6 +47,7 @@
     <string name="b_host_cleared">已恢复 A 直连</string>
     <string name="b_host_mode">B · %1$s</string>
     <string name="b_host_load_failed">加载会话失败：%1$s</string>
+    <string name="b_host_load_failed_retry">加载会话失败：%1$s（点击重试）</string>
     <string name="approval_title">工具审批</string>
     <string name="approval_tool">工具：%1$s</string>
     <string name="approval_no_reason">Host 请求执行这个工具。</string>

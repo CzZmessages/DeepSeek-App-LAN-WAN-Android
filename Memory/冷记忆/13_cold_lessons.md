@@ -3,6 +3,13 @@
 > 每条四行：触发 / 判据 / 本例核对结果 / 适用范围；新条目插在最前面。
 > 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。
 
+## 13. DSH Host 监听地址与扫码 Cookie 的 authority 必须一致
+
+- 触发：手机局域网连 Host 报 401/403；或 `adb reverse`/本机转发到 127.0.0.1 仍被拒；或扫码拿到的 Cookie 可用但换了 Host 地址就 401。
+- 判据：`dsh web` 默认只监听 `127.0.0.1:3080`（局域网不可达）；登录 Cookie 的名称由 authority 派生（`cookieName = 'dsh-auth-' + base64url(sha256(authority))`），且 payload 校验 `authority` 与请求 Host 一致；`?login=qr` 的登录票据只能由已登录的 Host UI 生成，不能自行造票。要换地址就重启 Host 绑定目标网卡（如 `--host 192.168.1.110 --port 3080`），并让 App 里配置的 authority 与二维码/Cookie 的 authority 一致。
+- 本例核对结果：2026-12-15 `dsh web` 监听 127.0.0.1:3080 时，手机配 192.168.1.110 连不上；改配 127.0.0.1 + `adb reverse tcp:3080` → 401（旧 Cookie 绑定 192.168.1.110:3080，authority 失配）；本机 TCP 转发保留 Host 头 → 403 `forbidden`（Host 准入拒绝）；用户重启 `dsh web` 绑定 192.168.1.110:3080 后旧 30 天 Cookie 直接连通，无需重扫。状态：已上机验证。
+- 适用范围：所有 B 模式 Host/扫码/Cookie 配置；排查“扫码成功但仍 401/403”时先核对 Host 监听地址与 authority 是否一致，不要靠改 Host 头/反向代理绕过。
+
 ## 12. 工具消息要插在空 assistant 占位之前
 
 - 触发：工具调用卡片出现在最终回答之后，顺序变成“回答 -> 工具”，与真实事件顺序（tool/call -> tool/result -> 最终回答）相反。

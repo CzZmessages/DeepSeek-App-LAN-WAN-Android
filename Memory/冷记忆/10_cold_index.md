@@ -1,12 +1,14 @@
 # 10 冷记忆索引（唯一入口）
 
 > 用法：先在本表按触发词找到「文件 + 节」，只读命中那一节；禁止整本读 11/12/13。
-> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-10。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-15。
 
 ## 0. 触发词总表
 
 | 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
 |---|---|---|---|
+| 断网、切网、重连、同会话、刷新、重试、加载会话失败、抽屉 | `工作摘要.md` / `14_cold_map.md` | 2026-12-15 / §4-§5 | 2026-12-15 已实现同会话点按 `resetChatState()+recreate()` 重连、抽屉失败点击重试；真机断网/回网/离线发送验收通过 |
+| Host 127.0.0.1、局域网连不上、Cookie、authority、401、403、扫码失效 | `13_cold_lessons.md` / `工作摘要.md` | §13 / 2026-12-15 | `dsh web` 监听地址与扫码 Cookie 的 authority 必须一致；局域网需 `--host 192.168.1.110`/`0.0.0.0` |
 | 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束；2026-12-03 LAN 下 allow/reject 已复测 |
 | 工具调用、tool/call、tool/result、工具消息、pwsh 卡片、参数、结果 | `11_cold_migration.md` / `13_cold_lessons.md` | §10 工具调用展示 / §12 | B 把 tool/call/tool/result 显示为“工具”消息；空 assistant 占位前插入，保证工具在最终回答前 |
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
