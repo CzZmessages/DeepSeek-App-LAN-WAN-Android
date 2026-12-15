@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <!-- Debug only: 局域网明文联调（B 模式直连 Host）。release 仍只用 main 的 loopback 配置。 -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">127.0.0.1</domain>
-        <domain includeSubdomains="true">localhost</domain>
-        <domain includeSubdomains="true">192.168.1.110</domain>
-    </domain-config>
-</network-security-config>

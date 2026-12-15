@@ -24,7 +24,8 @@
              dsh web（PC，Host 地址在设置页配置）：会话 / 事件 / 审批
 
 侧栏（都在本机，跨进程不共享）：
-  config/BHostStore       host、token 或扫码 cookie、当前会话 id/title
+  config/BHostStore       多主机档案与当前会话（档案与 meta 在 SQLite `dsh.db`）
+  config/HostProfileDb    SQLiteOpenHelper：`host_profiles` + `meta`
   config/ApiKeyStore      A 的 API Key
   data/ConversationStore  A 会话落盘（filesDir/conversations：index.json + <id>.json）
   ui/                     MessageAdapter（已完成消息）、DrawerSessionAdapter（B）、
@@ -36,11 +37,11 @@
 
 - `activity/`：聊天页 `MainActivity`、设置页 `SettingsActivity`、扫码页 `ScanActivity`；`BaseActivity` 提供 `inflateBinding/initView/initData/initListener` 模板。
 - `viewmodel/`：`ChatViewModel` 是唯一聊天状态 owner——状态机、generation 守卫、A 会话持久化编排、`Factory` 装配。
-- `model/`：纯数据、无 Android 逻辑；入口 `ChatMessage`、`ChatUiState`、`ConnectionState`、`ChatError`、`ApprovalRequest`/`ApprovalDecision`、`ChatRequest`、`DshSessionSummary`、`DshFollowSnapshot`、`Conversation`/`ConversationSummary`。
+- `model/`：纯数据、无 Android 逻辑；入口 `ChatMessage`、`ChatUiState`、`ConnectionState`、`ChatError`、`ApprovalRequest`/`ApprovalDecision`、`ChatRequest`、`DshSessionSummary`、`DshFollowSnapshot`、`Conversation`/`ConversationSummary`、`BHostProfile`。
 - `chat/`：A/B 共用契约 `ChatTransport`（含 `Listener` 回调），`ToolMessageFormat` 统一工具消息文案。
 - `net/`：`DshHostClient`（HTTP 调用 + mux 帧构造）、`DshHostTransport`（B 一轮生命周期）、`DeepSeekDirectTransport`（A SSE）、`QrLogin`（扫码兑换）、`SessionListOrdering`（B 列表过滤/排序）。
 - `ui/`：`MessageAdapter`（消息气泡）、`DrawerSessionAdapter`（B 会话列表）、`ConversationAdapter`（A 会话列表）、`RelativeTime`（相对时间）。
-- `config/`：`BHostStore`（B 配置 + 当前会话）、`ApiKeyStore`（A Key）；都只写应用私有 SharedPreferences。
+- `config/`：`BHostStore`（B 多档案 + 当前会话，底层 `HostProfileDb`；旧 SP 键构造时一次性迁移）、`HostProfileDb`（SQLite `dsh.db`：`host_profiles` 存 id/name/host/token/cookie/session_id/session_title/sort_order/updated_at，`meta` 存 `b_mode`/`active_profile_id`）、`ApiKeyStore`（A Key，SP）。
 - `data/`：`ConversationStore` 负责 A 会话 JSON 读写、原子替换、索引重建与 `lastOpened`。
 - `memory/`：`Memory/冷记忆/` 文档层；与运行时无依赖，随仓库提交。
 
@@ -65,7 +66,7 @@
 
 - `ScanActivity`（zxing-lite）扫到第一个码即回传文本。
 - `QrLogin.exchange`：二维码须是 `http(s)://<authority>/?login=qr#<43 位 base64url>`；请求 `POST <origin><path>?login=qr`，`Origin` = 二维码自身 origin，body 为那 43 位（`text/plain`）；403=无效/过期，204 取 `Set-Cookie`，返回 `Ticket(origin, cookie)`。
-- `SettingsActivity`：有 cookie 走 `saveCookie`，否则 `save`；扫码兑换后若手改 Host，自动丢弃 cookie 退回手填；B 启用后无会话时 `RESULT_OK + EXTRA_NEED_SESSION`，主界面自动开一次抽屉；A 卡保存 Key 并 `setMode(false)`；A/B 切换、清除全部都有确认框。
+- `SettingsActivity`：档案列表（点行切换当前档案、编辑改名、删除二次确认、新建档案）；表单 `连接` 保存当前编辑/新建档案并启用（凭证 cookie 与 token 二选一，未改 Host/凭证时保留原值）；扫码兑换后若手改 Host，自动丢弃 cookie 退回手填；B 启用后无会话时 `RESULT_OK + EXTRA_NEED_SESSION`，主界面自动开一次抽屉；删除当前档案回退剩余第一个、删最后一个停用 B；A 卡保存 Key 并 `setMode(false)`；A/B 切换、清除全部都有确认框。
 
 ## 4. 改动导航表
 
@@ -77,6 +78,7 @@
 | B 断网/切网恢复、同会话刷新 | `MainActivity.onSessionSelected`/`refreshSessions`、`ChatViewModel.resetChatState`、`DshHostTransport` 一轮生命周期 | activity + viewmodel | 真机：同会话点按重建历史、断网→回网→点当前会话、离线发送报错→恢复、抽屉失败点击重试（2026-12-15 已验） |
 | B 列表与排序 | `DshHostClient.listSessions`、`SessionListOrdering`、`DrawerSessionAdapter`、`RelativeTime` | net + ui | `SessionListOrderingTest`、`RelativeTimeTest`；真机抽屉顺序与相对时间 |
 | 设置页 | `SettingsActivity`、`BHostStore`、`activity_settings`、`strings` | activity + config | 真机扫码、手填 token、A/B 切换、清除；注意 `onScanned` 先 setText 再写 pendingCookie |
+| 多主机 profile | `BHostStore`、`HostProfileDb`、`BHostProfile`、`SettingsActivity` 档案段、`item_profile` | config + activity + model | `BHostProfileTest`、`androidTest/.../BHostStoreInstrumentedTest`；真机新建/切换/改名/删除当前/删除非当前/删最后/杀进程重开 |
 | 扫码 | `ScanActivity`、`QrLogin`、CameraScan/zxing-lite 依赖 | activity + net | 真机 PC 生成二维码（约 2 分钟有效）；失败看 403 与 204 |
 | A 会话持久化 | `ConversationStore`、`Conversation`/`ConversationSummary`、`ChatViewModel` A 段、`MainActivity` A 抽屉段、`ConversationAdapter` | data + viewmodel + activity | `ConversationStoreTest`、`ConversationTest`；真机 force-stop 重开、新建/切换/重命名/删除 |
 
@@ -87,3 +89,4 @@
 - 借鉴 dsh-Go 的 `docs/architecture.md` 只限结构（要改什么 → 先读 → 验证），不抄代码/文案/品牌素材（AGPL-3.0）。
 - 地图与代码冲突：先停下指出冲突，确认是代码回归还是地图过期，再改对应一侧。
 - 一轮 B = 一次 follow 订阅；一轮结束 mux 关闭、Cookie 失效（token 模式）。断网/切网后点当前会话会 `resetChatState()+recreate()` 重建 transport 重连（2026-12-15 已实现），不要在本页假设长连接。
+- B 档案在 SQLite（`dsh.db` v1），A 会话仍 JSON 文件（等 ⑤/Room）；`connectedDebugAndroidTest` 会卸载重装 App 清空真机数据，别对用户真机原包跑（`13_cold_lessons.md` §14）。

@@ -440,7 +440,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
     private void updateConnectionInfo() {
         if (!isAMode()) {
-            binding.tvDrawerMode.setText(getString(R.string.b_host_mode, hostStore.getHost()));
+            binding.tvDrawerMode.setText(getString(R.string.b_host_mode,
+                hostStore.getActiveProfileLabel()));
             return;
         }
         binding.tvDrawerMode.setText(apiKeyStore.hasApiKey()

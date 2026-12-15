@@ -3,6 +3,13 @@
 > 每条四行：触发 / 判据 / 本例核对结果 / 适用范围；新条目插在最前面。
 > 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。
 
+## 14. connectedAndroidTest 会卸载重装 App，清空真机数据
+
+- 触发：在用户真机上跑 `connectedDebugAndroidTest`（或 Android Studio Run Instrumented Tests）后，App 数据（SharedPreferences、databases、files）全部消失，像被重新安装。
+- 判据：Gradle 的 connected 测试流程会安装测试 APK 并在结束时卸载 App/测试包；重新安装后应用私有数据不保留。`run-as com.czz.dsh_app ls shared_prefs databases files` 可见 shared_prefs 为空、`databases/dsh.db` 新建。
+- 本例核对结果：2026-12-15 在 PLR-AL30 跑 `connectedDebugAndroidTest`（`BHostStoreInstrumentedTest` 9 例通过）后，A API Key、A 本地两条会话、原 B 30 天 Cookie 全部丢失，`databases/dsh.db` 16:23 重建；此前未备份。状态：已上机（事故已发生）。
+- 适用范围：所有真机 instrumented test；对用户真机跑 androidTest 前先确认可丢数据或先备份；更安全是改用模拟器/独立测试包，或已装测试包后直接 `am instrument`（避免 Gradle 卸载）。设备选定：只对 PLR-AL30 做验证；`dss02` 是开发板不是手机，不要装机/跑测试/动数据（2026-12-15 用户明确）。
+
 ## 13. DSH Host 监听地址与扫码 Cookie 的 authority 必须一致
 
 - 触发：手机局域网连 Host 报 401/403；或 `adb reverse`/本机转发到 127.0.0.1 仍被拒；或扫码拿到的 Cookie 可用但换了 Host 地址就 401。

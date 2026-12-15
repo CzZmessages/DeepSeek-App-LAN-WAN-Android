@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -15,9 +16,13 @@ import com.czz.dsh_app.R;
 import com.czz.dsh_app.config.ApiKeyStore;
 import com.czz.dsh_app.config.BHostStore;
 import com.czz.dsh_app.databinding.ActivitySettingsBinding;
+import com.czz.dsh_app.model.BHostProfile;
 import com.czz.dsh_app.net.QrLogin;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.king.camera.scan.CameraScan;
+
+import java.util.List;
+import java.util.UUID;
 
 /**
  * 配置页：顶部状态卡 + B(A 备用)。字段默认只读，点「扫码登录」或「手动输入」才允许编辑。
@@ -29,6 +34,7 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
 
     private ApiKeyStore apiKeyStore;
     private BHostStore hostStore;
+    private String editingProfileId;
     private String pendingSessionId;
     private String pendingSessionTitle;
     private String pendingCookie = "";
@@ -50,8 +56,6 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
     protected void initData() {
         apiKeyStore = new ApiKeyStore(this);
         hostStore = new BHostStore(this);
-        pendingSessionId = hostStore.getSessionId();
-        pendingSessionTitle = hostStore.getSessionTitle();
 
         scanLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
@@ -65,29 +69,20 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
                     }
                 });
 
-        binding.etHost.setText(hostStore.getHost());
-        binding.etHost.setEnabled(false);
-        scannedHost = text(binding.etHost);
-
-        pendingCookie = hostStore.getCookie();
-        boolean cookieMode = !TextUtils.isEmpty(pendingCookie);
-        binding.etToken.setText(hostStore.getToken());
-        binding.etToken.setEnabled(false);
-        binding.tilToken.setVisibility(cookieMode ? View.GONE : View.VISIBLE);
-        binding.tvCredential.setVisibility(cookieMode ? View.VISIBLE : View.GONE);
-        binding.tvCredential.setText(R.string.b_credential_scan);
-
         binding.etApiKey.setText(apiKeyStore.getApiKey());
         binding.etApiKey.setEnabled(false);
         binding.tvAStatus.setText(apiKeyStore.hasApiKey()
                 ? R.string.api_key_is_set
                 : R.string.api_key_not_set);
 
+        showProfileInForm(hostStore.getActiveProfile());
+        renderProfileList();
         renderStatus();
     }
 
     @Override
     protected void initListener() {
+        binding.btnProfileNew.setOnClickListener(v -> showProfileInForm(null));
         binding.btnScanLogin.setOnClickListener(v ->
                 scanLauncher.launch(new Intent(this, ScanActivity.class)));
         binding.btnManualLogin.setOnClickListener(v -> enterManualMode());
@@ -120,6 +115,106 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
                 }
             }
         });
+    }
+
+    /**
+     * 把一套档案填入 B 表单；profile 为 null 表示新建档案。
+     * 已有档案默认只读，要改凭证需点“扫码登录”或“手动输入”。
+     */
+    private void showProfileInForm(BHostProfile profile) {
+        hideBError();
+        editingProfileId = profile == null ? null : profile.getId();
+        pendingSessionId = profile == null ? "" : profile.getSessionId();
+        pendingSessionTitle = profile == null ? "" : profile.getSessionTitle();
+        binding.etProfileName.setText(profile == null ? "" : profile.getName());
+
+        // 顺序要紧：先 setText 再写 pendingCookie，否则 etHost 的 TextWatcher
+        // 会把刚填进来的 Cookie 当成“Host 被改过”清掉。
+        binding.etHost.setText(profile == null ? "" : profile.getHost());
+        scannedHost = text(binding.etHost);
+        pendingCookie = profile == null ? "" : profile.getCookie();
+        boolean cookieMode = !pendingCookie.isEmpty();
+
+        binding.etHost.setEnabled(profile == null);
+        binding.etToken.setText(profile == null ? "" : profile.getToken());
+        binding.etToken.setEnabled(profile == null);
+        binding.tilToken.setVisibility(cookieMode ? View.GONE : View.VISIBLE);
+        binding.tvCredential.setVisibility(cookieMode ? View.VISIBLE : View.GONE);
+        binding.tvCredential.setText(R.string.b_credential_scan);
+        if (profile == null) {
+            binding.tvEditTarget.setText(R.string.b_profile_new_target);
+        } else {
+            binding.tvEditTarget.setText(getString(R.string.b_profile_edit_target,
+                    profile.displayName()));
+        }
+        renderStatus();
+    }
+
+    /** 重画设置页的档案列表：当前档案排第一，带“当前”标记。 */
+    private void renderProfileList() {
+        binding.layoutProfiles.removeAllViews();
+        List<BHostProfile> profiles = hostStore.listProfiles();
+        // A 模式下不标“当前”：当前档案只有在 B 模式启用时才算生效。
+        String activeId = hostStore.isEnabled() ? hostStore.getActiveProfileId() : "";
+        for (BHostProfile profile : profiles) {
+            View row = getLayoutInflater().inflate(R.layout.item_profile,
+                    binding.layoutProfiles, false);
+            TextView name = row.findViewById(R.id.tv_profile_name);
+            TextView host = row.findViewById(R.id.tv_profile_host);
+            TextView active = row.findViewById(R.id.tv_profile_active);
+            String label = profile.displayName();
+            name.setText(label.isEmpty() ? profile.getHost() : label);
+            host.setText(profile.getHost());
+            active.setVisibility(profile.getId().equals(activeId) ? View.VISIBLE : View.GONE);
+            row.setOnClickListener(v -> selectProfile(profile));
+            row.findViewById(R.id.btn_profile_edit).setOnClickListener(v ->
+                    showProfileInForm(profile));
+            row.findViewById(R.id.btn_profile_delete).setOnClickListener(v ->
+                    confirmDeleteProfile(profile));
+            binding.layoutProfiles.addView(row);
+        }
+        binding.tvProfilesEmpty.setVisibility(profiles.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    /** 点档案行 = 切为当前档案；该档案没有会话时，带回主界面弹出会话列表。 */
+    private void selectProfile(BHostProfile profile) {
+        if (profile.getId().equals(hostStore.getActiveProfileId()) && hostStore.isEnabled()) {
+            return;
+        }
+        Runnable apply = () -> {
+            hostStore.setActiveProfile(profile.getId());
+            returnResult(needSessionAfterSwitch());
+        };
+        if (!hostStore.isEnabled() && apiKeyStore.hasApiKey()) {
+            confirmSwitch(R.string.b_switch_b_title, R.string.b_switch_b_msg, apply);
+        } else {
+            apply.run();
+        }
+    }
+
+    private void confirmDeleteProfile(BHostProfile profile) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.b_profile_delete_title)
+                .setMessage(getString(R.string.b_profile_delete_msg, profile.displayName()))
+                .setNegativeButton(R.string.b_cancel, null)
+                .setPositiveButton(R.string.conversation_delete, (dialog, which) ->
+                        deleteProfile(profile))
+                .show();
+    }
+
+    private void deleteProfile(BHostProfile profile) {
+        boolean wasActive = profile.getId().equals(hostStore.getActiveProfileId());
+        hostStore.deleteProfile(profile.getId());
+        if (wasActive) {
+            // 删除当前档案后 HostStore 已回退到剩余档案（或停用 B），回主界面按新档案处理。
+            returnResult(needSessionAfterSwitch());
+            return;
+        }
+        if (profile.getId().equals(editingProfileId)) {
+            showProfileInForm(hostStore.getActiveProfile());
+        }
+        renderProfileList();
+        renderStatus();
     }
 
     private void enterManualMode() {
@@ -170,8 +265,13 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
     private void enableB() {
         hideBError();
         String host = text(binding.etHost);
+        String name = text(binding.etProfileName);
         String token = text(binding.etToken);
         boolean cookieMode = !TextUtils.isEmpty(pendingCookie);
+        if (TextUtils.isEmpty(host)) {
+            showBError(getString(R.string.b_need_host));
+            return;
+        }
         if (!cookieMode && TextUtils.isEmpty(token)) {
             showBError(getString(R.string.b_need_credential));
             return;
@@ -179,12 +279,17 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
         String sessionId = pendingSessionId;
         String sessionTitle = pendingSessionTitle;
         Runnable apply = () -> {
-            if (cookieMode) {
-                hostStore.saveCookie(host, pendingCookie, sessionId, sessionTitle);
-            } else {
-                hostStore.save(host, token, sessionId, sessionTitle);
-            }
-            returnResult(TextUtils.isEmpty(sessionId));
+            BHostProfile existing = hostStore.getProfile(editingProfileId);
+            String id = editingProfileId == null
+                    ? UUID.randomUUID().toString()
+                    : editingProfileId;
+            int sortOrder = existing == null ? 0 : existing.getSortOrder();
+            BHostProfile profile = new BHostProfile(id, name, host,
+                    cookieMode ? "" : token,
+                    cookieMode ? pendingCookie : "",
+                    sessionId, sessionTitle, sortOrder, System.currentTimeMillis());
+            hostStore.upsertProfile(profile, true);
+            returnResult(needSessionAfterSwitch());
         };
         boolean wasA = !hostStore.isEnabled() && apiKeyStore.hasApiKey();
         if (wasA) {
@@ -192,6 +297,13 @@ public final class SettingsActivity extends BaseActivity<ActivitySettingsBinding
         } else {
             apply.run();
         }
+    }
+
+    /** B 模式下还要不要主界面弹会话列表：已开 B、有凭证、但当前档案没选会话。 */
+    private boolean needSessionAfterSwitch() {
+        return hostStore.isEnabled()
+                && hostStore.hasCredentials()
+                && TextUtils.isEmpty(hostStore.getSessionId());
     }
 
     private void enableA() {

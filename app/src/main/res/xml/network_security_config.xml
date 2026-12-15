@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- B-spike only: adb reverse maps the phone's loopback to the Host on USB. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">127.0.0.1</domain>
-        <domain includeSubdomains="true">localhost</domain>
-    </domain-config>
+    <!--
+      B 模式直连局域网 Host：允许明文 HTTP，任意 IP/主机名（不限制网段），
+      debug 与 release 共用本配置；HTTPS 仍按系统默认证书校验。
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

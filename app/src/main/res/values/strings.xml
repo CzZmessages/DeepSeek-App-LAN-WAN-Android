@@ -48,6 +48,18 @@
     <string name="b_host_mode">B · %1$s</string>
     <string name="b_host_load_failed">加载会话失败：%1$s</string>
     <string name="b_host_load_failed_retry">加载会话失败：%1$s（点击重试）</string>
+    <string name="b_profiles_title">主机档案</string>
+    <string name="b_profiles_desc">保存多套 Host 地址与登录；点档案切换，编辑后点“连接”保存并启用。</string>
+    <string name="b_profiles_empty">还没有主机档案，点“新建档案”或直接填写下方表单。</string>
+    <string name="b_profile_new">新建档案</string>
+    <string name="b_profile_edit">编辑</string>
+    <string name="b_profile_active">当前</string>
+    <string name="b_profile_name_hint">档案名（可空）</string>
+    <string name="b_profile_new_target">当前：新建档案</string>
+    <string name="b_profile_edit_target">正在编辑：%1$s</string>
+    <string name="b_profile_delete_title">删除档案？</string>
+    <string name="b_profile_delete_msg">删除「%1$s」后不可恢复。</string>
+    <string name="b_need_host">Host 地址不能为空</string>
     <string name="approval_title">工具审批</string>
     <string name="approval_tool">工具：%1$s</string>
     <string name="approval_no_reason">Host 请求执行这个工具。</string>
@@ -84,7 +96,7 @@
     <string name="b_security_note">API Key / token 只存在本机；局域网 HTTP 未加密，请在可信网络使用。</string>
     <string name="b_clear_all">清除所有配置</string>
     <string name="b_clear_confirm_title">清除所有配置？</string>
-    <string name="b_clear_confirm_msg">将清除：API Key、Host 地址、登录 Cookie 与已选会话。</string>
+    <string name="b_clear_confirm_msg">将清除：API Key 与所有主机档案（地址、凭证与已选会话）。</string>
     <string name="b_clear_confirm_ok">清除</string>
     <string name="b_switch_a_title">切换到 A 直连模式？</string>
     <string name="b_switch_a_msg">Host 配置会保留，可随时切回 DSH Host。</string>
