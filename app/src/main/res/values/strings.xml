@@ -122,4 +122,7 @@
     <string name="conversation_delete_message">删除「%1$s」后不可恢复。</string>
     <string name="conversation_more">更多操作</string>
     <string name="conversation_rename_hint">会话标题</string>
+    <string name="load_older_action">加载更早消息</string>
+    <string name="load_older_loading">加载更早消息…</string>
+    <string name="load_older_failed_retry">加载更早失败：%1$s（点击重试）</string>
 </resources>

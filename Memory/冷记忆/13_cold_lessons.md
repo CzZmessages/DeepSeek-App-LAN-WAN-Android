@@ -3,6 +3,13 @@
 > 每条四行：触发 / 判据 / 本例核对结果 / 适用范围；新条目插在最前面。
 > 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。
 
+## 15. 卡在需要用户协助时立即说清（Host token / 重启 / 扫码）
+
+- 触发：排查卡在只有用户能做的事（重启 `dsh web`、更新启动 token、扫码、授权、真机上操作）时还在自己翻源码/找配置绕路。
+- 判据：Host 每次重启启动 token 变化；`adb reverse` + 127 档案能通但档案里的旧 token 会 401（`/connect?token=…` 返回 `dsh web authentication required`）；这类凭据无法从源码/运行中进程读到，继续翻只是浪费时间。
+- 本例核对结果：2026-12-22 为做 B 历史分页上机验收，Host 仅监听 127.0.0.1，旧 token 401；翻 DSH web 源码好一阵没找到 token 入口，用户问“卡哪儿了”后才说明；用户更新 token 后立即连通。状态：已核对。
+- 适用范围：所有需要用户动手的卡点；立即一句话说清“需要你做什么 + 怎么做 + 为什么不贴敏感值”，用户 2026-12-22 明确要求。
+
 ## 14. connectedAndroidTest 会卸载重装 App，清空真机数据
 
 - 触发：在用户真机上跑 `connectedDebugAndroidTest`（或 Android Studio Run Instrumented Tests）后，App 数据（SharedPreferences、databases、files）全部消失，像被重新安装。

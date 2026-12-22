@@ -25,9 +25,10 @@ public interface ChatTransport {
         void onError(ChatError error);
 
         /**
-         * 一次性历史加载结果；A 不实现时不会回调。
+         * 一次性历史加载结果；hasMore 表示 Host 还有更早的历史可分页。
+         * A 不实现时不会回调。
          */
-        default void onHistory(List<ChatMessage> messages) {
+        default void onHistory(List<ChatMessage> messages, boolean hasMore) {
         }
 
         /**
@@ -35,6 +36,19 @@ public interface ChatTransport {
          * A 直连不会回调。
          */
         default void onHistoryFailed(boolean authFailed) {
+        }
+
+        /**
+         * 加载更早历史的结果：messages 是合并后的完整历史窗口，hasMore 表示是否还有更早页。
+         * A 直连不会回调。
+         */
+        default void onOlderHistory(List<ChatMessage> messages, boolean hasMore) {
+        }
+
+        /**
+         * 加载更早历史失败；authFailed 表示 Host 返回 401/403。
+         */
+        default void onOlderHistoryFailed(boolean authFailed, String message) {
         }
 
         /**
@@ -63,6 +77,12 @@ public interface ChatTransport {
      * 可选的启动历史加载；默认空实现，A 直连不需要历史。
      */
     default void loadHistory(Listener listener) {
+    }
+
+    /**
+     * 可选的分页加载更早历史；默认空实现，A 直连不需要历史。
+     */
+    default void loadOlderHistory(Listener listener) {
     }
 
     /**

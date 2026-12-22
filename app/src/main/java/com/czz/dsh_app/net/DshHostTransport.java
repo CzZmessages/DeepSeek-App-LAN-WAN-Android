@@ -10,6 +10,7 @@ import com.czz.dsh_app.model.ChatRequest;
 import com.czz.dsh_app.chat.ChatTransport;
 import com.czz.dsh_app.chat.ToolMessageFormat;
 import com.czz.dsh_app.model.DshFollowSnapshot;
+import com.czz.dsh_app.model.DshHistoryPage;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -17,9 +18,12 @@ import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +41,10 @@ import okhttp3.WebSocketListener;
  */
 public final class DshHostTransport implements ChatTransport {
 
+    private static final int HISTORY_PAGE_SIZE = 20;
+    /** 单次上拉最多追加的页数，避免全注入窗口时无限翻页。 */
+    private static final int MAX_OLDER_PAGE_LOOPS = 5;
+
     private final DshHostClient client;
     private final String defaultSessionId;
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
@@ -48,6 +56,13 @@ public final class DshHostTransport implements ChatTransport {
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final AtomicBoolean finished = new AtomicBoolean();
     private final AtomicBoolean historyLoading = new AtomicBoolean();
+    private final AtomicBoolean olderLoading = new AtomicBoolean();
+
+    /** 已加载在内存里的 B 历史记录（按时间升序），分页时在头部续接。 */
+    private volatile List<JsonObject> historyRecords = Collections.emptyList();
+    private volatile long historyThroughSeq;
+    private volatile long historyOldestSeq = -1L;
+    private volatile boolean historyHasMore;
 
     private volatile Listener listener;
     private volatile WebSocket socket;
@@ -79,7 +94,12 @@ public final class DshHostTransport implements ChatTransport {
         io.execute(() -> {
             try {
                 DshFollowSnapshot snapshot = client.followOnce(defaultSessionId, 20);
-                historyListener.onHistory(historyFromSnapshot(snapshot.getRaw()));
+                List<JsonObject> records = extractEventRecords(snapshot.getRaw());
+                historyRecords = records;
+                historyThroughSeq = snapshot.getCursor();
+                historyOldestSeq = oldestSeq(records);
+                historyHasMore = snapshot.hasMore() && historyOldestSeq > 0;
+                historyListener.onHistory(historyFromRecords(records), historyHasMore);
             } catch (IOException | RuntimeException error) {
                 historyListener.onHistoryFailed(isAuthError(error));
             } finally {
@@ -89,26 +109,176 @@ public final class DshHostTransport implements ChatTransport {
         });
     }
 
-    static List<ChatMessage> historyFromSnapshot(JsonObject raw) {
-        List<ChatMessage> messages = new ArrayList<>();
-        if (raw == null) {
-            return messages;
+    /**
+     * 上拉更早历史：从当前窗口最老 event.seq 之前再取一页，合并后回调完整可见消息窗口。
+     * 单次最多翻 {@link #MAX_OLDER_PAGE_LOOPS} 页，遇到全是注入消息的页时继续往前翻。
+     */
+    @Override
+    public void loadOlderHistory(Listener olderListener) {
+        if (olderListener == null) {
+            return;
         }
-        JsonArray records = raw.getAsJsonArray("records");
+        if (defaultSessionId == null || defaultSessionId.isEmpty()) {
+            olderListener.onOlderHistoryFailed(false, "没有选中的 DSH 会话");
+            return;
+        }
+        if (!olderLoading.compareAndSet(false, true)) {
+            olderListener.onOlderHistoryFailed(false, "正在加载更早消息");
+            return;
+        }
+        io.execute(() -> {
+            boolean authFailed = false;
+            String failure = null;
+            List<ChatMessage> messages = null;
+            boolean hasMore = false;
+            try {
+                if (listener != null) {
+                    failure = "当前正在生成，稍后再加载";
+                } else {
+                    List<JsonObject> records = historyRecords;
+                    long throughSeq = historyThroughSeq;
+                    long beforeSeq = historyOldestSeq;
+                    boolean more = historyHasMore;
+                    if (!records.isEmpty() && beforeSeq > 0 && more) {
+                        int visibleBefore = historyFromRecords(records).size();
+                        for (int i = 0; i < MAX_OLDER_PAGE_LOOPS && more && beforeSeq > 0; i++) {
+                            DshHistoryPage page = client.pageHistory(
+                                    defaultSessionId, throughSeq, beforeSeq, HISTORY_PAGE_SIZE);
+                            List<JsonObject> pageRecords = extractEventRecords(page.getRaw());
+                            if (pageRecords.isEmpty()) {
+                                more = false;
+                                break;
+                            }
+                            records = mergeRecords(pageRecords, records);
+                            beforeSeq = oldestSeq(records);
+                            more = page.hasMore() && beforeSeq > 0;
+                            if (historyFromRecords(records).size() > visibleBefore) {
+                                break;
+                            }
+                        }
+                    } else {
+                        more = false;
+                    }
+                    messages = historyFromRecords(records);
+                    hasMore = more;
+                    historyRecords = records;
+                    historyOldestSeq = beforeSeq;
+                    historyHasMore = more;
+                }
+            } catch (IOException | RuntimeException error) {
+                authFailed = isAuthError(error);
+                failure = error.getMessage() == null ? "加载更早消息失败" : error.getMessage();
+            } finally {
+                client.invalidateSession();
+                olderLoading.set(false);
+            }
+            if (failure != null) {
+                olderListener.onOlderHistoryFailed(authFailed, failure);
+            } else {
+                olderListener.onOlderHistory(messages, hasMore);
+            }
+        });
+    }
+
+    /** 只保留 snapshot/page 里的 event 记录（忽略非 event 与控制记录）。 */
+    static List<JsonObject> extractEventRecords(JsonObject raw) {
+        List<JsonObject> records = new ArrayList<>();
+        if (raw == null) {
+            return records;
+        }
+        JsonArray array = raw.getAsJsonArray("records");
+        if (array == null) {
+            return records;
+        }
+        for (JsonElement element : array) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject record = element.getAsJsonObject();
+            if (!record.has("type") || !record.get("type").isJsonPrimitive()
+                    || !"event".equals(record.get("type").getAsString())) {
+                continue;
+            }
+            JsonObject event = record.has("event") && record.get("event").isJsonObject()
+                    ? record.getAsJsonObject("event") : null;
+            if (event == null || !event.has("type")) {
+                continue;
+            }
+            records.add(record);
+        }
+        return records;
+    }
+
+    /** 合并两段按时间升序的记录：older 在前，newer 在后，按 event.seq 去重。 */
+    static List<JsonObject> mergeRecords(List<JsonObject> older, List<JsonObject> newer) {
+        List<JsonObject> merged = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        appendRecords(merged, older, seen);
+        appendRecords(merged, newer, seen);
+        return merged;
+    }
+
+    private static void appendRecords(List<JsonObject> target, List<JsonObject> source,
+                                      Set<Long> seen) {
+        if (source == null) {
+            return;
+        }
+        for (JsonObject record : source) {
+            long seq = recordSeq(record);
+            if (seq >= 0 && !seen.add(seq)) {
+                continue;
+            }
+            target.add(record);
+        }
+    }
+
+    /** 历史窗口里最老的 event.seq；没有 seq 时返回 -1。 */
+    static long oldestSeq(List<JsonObject> records) {
+        long oldest = Long.MAX_VALUE;
+        if (records == null) {
+            return -1L;
+        }
+        for (JsonObject record : records) {
+            long seq = recordSeq(record);
+            if (seq >= 0 && seq < oldest) {
+                oldest = seq;
+            }
+        }
+        return oldest == Long.MAX_VALUE ? -1L : oldest;
+    }
+
+    private static long recordSeq(JsonObject record) {
+        if (record == null || !record.has("event") || !record.get("event").isJsonObject()) {
+            return -1L;
+        }
+        JsonObject event = record.getAsJsonObject("event");
+        if (!event.has("seq") || !event.get("seq").isJsonPrimitive()) {
+            return -1L;
+        }
+        try {
+            return event.get("seq").getAsLong();
+        } catch (RuntimeException error) {
+            return -1L;
+        }
+    }
+
+    static List<ChatMessage> historyFromSnapshot(JsonObject raw) {
+        return historyFromRecords(extractEventRecords(raw));
+    }
+
+    static List<ChatMessage> historyFromRecords(List<JsonObject> records) {
+        List<ChatMessage> messages = new ArrayList<>();
         if (records == null) {
             return messages;
         }
         Map<String, Integer> toolIndexById = new HashMap<>();
         Map<String, HistoryToolCall> toolCallsById = new HashMap<>();
-        for (JsonElement element : records) {
-            if (!element.isJsonObject()) {
+        for (JsonObject record : records) {
+            if (record == null) {
                 continue;
             }
-            JsonObject record = element.getAsJsonObject();
-            if (!record.has("type") || !"event".equals(record.get("type").getAsString())) {
-                continue;
-            }
-            JsonObject event = record.has("event") ? record.getAsJsonObject("event") : null;
+            JsonObject event = record.has("event") && record.get("event").isJsonObject()
+                    ? record.getAsJsonObject("event") : null;
             if (event == null || !event.has("type")) {
                 continue;
             }

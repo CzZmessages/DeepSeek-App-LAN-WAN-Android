@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.czz.dsh_app.R;
 import com.czz.dsh_app.data.ConversationStore;
@@ -62,6 +63,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
     private final AtomicBoolean loadingSessions = new AtomicBoolean(false);
     /** 跨 recreate 传递：设置页返回“已登录但未选会话”时，回主界面自动打开抽屉。 */
     private static boolean pendingOpenDrawer;
+    /** 上一次渲染的已完成消息，用来区分分页 prepend 与正常 append。 */
+    private List<ChatMessage> lastCompleted = new ArrayList<>();
 
     @Override
     protected ActivityMainBinding inflateBinding() {
@@ -82,6 +85,12 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         messageAdapter = new MessageAdapter();
         binding.rvMessages.setLayoutManager(new LinearLayoutManager(this));
         binding.rvMessages.setAdapter(messageAdapter);
+        binding.rvMessages.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                maybeLoadOlder();
+            }
+        });
         binding.tvStreaming.setVisibility(View.GONE);
 
         drawerSessionAdapter = new DrawerSessionAdapter(this::onSessionSelected);
@@ -204,6 +213,7 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
         });
         binding.btnSend.setOnClickListener(v -> sendCurrentInput());
         binding.btnStop.setOnClickListener(v -> chatViewModel.cancel());
+        binding.btnLoadOlder.setOnClickListener(v -> chatViewModel.loadOlderHistory());
         binding.btnApprovalAllow.setOnClickListener(v ->
                 chatViewModel.answerApproval(ApprovalDecision.ALLOW_ONCE));
         binding.btnApprovalReject.setOnClickListener(v ->
@@ -284,11 +294,8 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
                 completed.add(message);
             }
         }
-        messageAdapter.submitList(completed);
-        if (!completed.isEmpty()) {
-            int last = completed.size() - 1;
-            binding.rvMessages.post(() -> binding.rvMessages.scrollToPosition(last));
-        }
+        renderOlderMessages(completed);
+        renderOlderBar(state);
 
         if (streaming != null && !streaming.getContent().isEmpty()) {
             binding.tvStreaming.setVisibility(View.VISIBLE);
@@ -300,6 +307,88 @@ public class MainActivity extends BaseActivity<ActivityMainBinding> {
 
         updateSendEnabled();
         applyConnectionUi();
+    }
+
+    /** 提交已完成消息列表：分页 prepend 保持当前可见位置，正常 append 滚到底部。 */
+    private void renderOlderMessages(List<ChatMessage> completed) {
+        int oldSize = lastCompleted.size();
+        int added = completed.size() - oldSize;
+        boolean prepend = oldSize > 0 && added > 0
+                && sameMessage(lastCompleted.get(0), completed.get(added))
+                && sameMessage(lastCompleted.get(oldSize - 1),
+                        completed.get(completed.size() - 1));
+        LinearLayoutManager layoutManager = null;
+        int anchorPosition = RecyclerView.NO_POSITION;
+        int anchorOffset = 0;
+        if (prepend) {
+            layoutManager = (LinearLayoutManager) binding.rvMessages.getLayoutManager();
+            if (layoutManager != null) {
+                anchorPosition = layoutManager.findFirstVisibleItemPosition();
+                if (anchorPosition >= 0) {
+                    View firstView = layoutManager.findViewByPosition(anchorPosition);
+                    anchorOffset = firstView == null
+                            ? 0 : firstView.getTop() - binding.rvMessages.getPaddingTop();
+                }
+            }
+        }
+        messageAdapter.submitList(completed);
+        if (prepend && layoutManager != null && anchorPosition >= 0) {
+            LinearLayoutManager manager = layoutManager;
+            int target = anchorPosition + added;
+            int offset = anchorOffset;
+            binding.rvMessages.post(() ->
+                    manager.scrollToPositionWithOffset(target, offset));
+        } else if (!completed.isEmpty() && (added != 0 || lastCompleted.isEmpty()
+                || !sameMessage(lastCompleted.get(lastCompleted.size() - 1),
+                        completed.get(completed.size() - 1)))) {
+            int last = completed.size() - 1;
+            binding.rvMessages.post(() -> binding.rvMessages.scrollToPosition(last));
+        }
+        lastCompleted = new ArrayList<>(completed);
+    }
+
+    /** 顶部“加载更早消息”按钮：加载中显示进度文案，失败可点击重试；生成中隐藏。 */
+    private void renderOlderBar(ChatUiState state) {
+        if (state == null || state.isBusy() || !(state.hasOlder() || state.isLoadingOlder()
+                || (state.getOlderError() != null && !state.getOlderError().isEmpty()))) {
+            binding.btnLoadOlder.setVisibility(View.GONE);
+            return;
+        }
+        binding.btnLoadOlder.setVisibility(View.VISIBLE);
+        if (state.isLoadingOlder()) {
+            binding.btnLoadOlder.setText(R.string.load_older_loading);
+            binding.btnLoadOlder.setEnabled(false);
+        } else if (state.getOlderError() != null && !state.getOlderError().isEmpty()) {
+            binding.btnLoadOlder.setText(getString(R.string.load_older_failed_retry,
+                    state.getOlderError()));
+            binding.btnLoadOlder.setEnabled(true);
+        } else {
+            binding.btnLoadOlder.setText(R.string.load_older_action);
+            binding.btnLoadOlder.setEnabled(true);
+        }
+    }
+
+    /** 滚到列表顶部时自动上拉一页；失败后不自动重试，等用户点顶部按钮。 */
+    private void maybeLoadOlder() {
+        if (chatViewModel == null) {
+            return;
+        }
+        ChatUiState state = chatViewModel.getState().getValue();
+        if (state == null || state.isBusy() || !state.hasOlder() || state.isLoadingOlder()) {
+            return;
+        }
+        if (state.getOlderError() != null && !state.getOlderError().isEmpty()) {
+            return;
+        }
+        if (!binding.rvMessages.canScrollVertically(-1)) {
+            chatViewModel.loadOlderHistory();
+        }
+    }
+
+    private static boolean sameMessage(ChatMessage a, ChatMessage b) {
+        return a != null && b != null
+                && a.getRole() == b.getRole()
+                && a.getContent().equals(b.getContent());
     }
 
     private void renderApproval(ApprovalRequest pending) {

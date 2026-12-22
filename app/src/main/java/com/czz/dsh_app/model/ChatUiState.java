@@ -24,6 +24,9 @@ public final class ChatUiState {
     private final String sessionId;
     private final ChatError error;
     private final ApprovalRequest pendingApproval;
+    private final boolean hasOlder;
+    private final boolean loadingOlder;
+    private final String olderError;
 
     public ChatUiState(Status status,
                        List<ChatMessage> messages,
@@ -39,6 +42,19 @@ public final class ChatUiState {
                        String sessionId,
                        ChatError error,
                        ApprovalRequest pendingApproval) {
+        this(status, messages, activeRequestId, sessionId, error, pendingApproval,
+                false, false, null);
+    }
+
+    public ChatUiState(Status status,
+                       List<ChatMessage> messages,
+                       String activeRequestId,
+                       String sessionId,
+                       ChatError error,
+                       ApprovalRequest pendingApproval,
+                       boolean hasOlder,
+                       boolean loadingOlder,
+                       String olderError) {
         this.status = status;
         this.messages = Collections.unmodifiableList(
                 new ArrayList<>(messages == null ? Collections.emptyList() : messages));
@@ -46,6 +62,9 @@ public final class ChatUiState {
         this.sessionId = sessionId;
         this.error = error;
         this.pendingApproval = pendingApproval;
+        this.hasOlder = hasOlder;
+        this.loadingOlder = loadingOlder;
+        this.olderError = olderError;
     }
 
     public static ChatUiState idle() {
@@ -76,6 +95,20 @@ public final class ChatUiState {
         return pendingApproval;
     }
 
+    /** 是否还有更早的 B 会话历史可分页加载。 */
+    public boolean hasOlder() {
+        return hasOlder;
+    }
+
+    public boolean isLoadingOlder() {
+        return loadingOlder;
+    }
+
+    /** 上一次分页失败的原因；为空表示没有错误。 */
+    public String getOlderError() {
+        return olderError;
+    }
+
     public boolean hasPendingApproval() {
         return pendingApproval != null;
     }
@@ -98,34 +131,42 @@ public final class ChatUiState {
 
     public ChatUiState withStatus(Status nextStatus) {
         return new ChatUiState(nextStatus, messages, activeRequestId, sessionId, error,
-                pendingApproval);
+                pendingApproval, hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withMessages(List<ChatMessage> nextMessages) {
         return new ChatUiState(status, nextMessages, activeRequestId, sessionId, error,
-                pendingApproval);
+                pendingApproval, hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withActiveRequestId(String nextRequestId) {
         return new ChatUiState(status, messages, nextRequestId, sessionId, error,
-                pendingApproval);
+                pendingApproval, hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withSessionId(String nextSessionId) {
         return new ChatUiState(status, messages, activeRequestId, nextSessionId, error,
-                pendingApproval);
+                pendingApproval, hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withError(ChatError nextError) {
         return new ChatUiState(Status.ERROR, messages, activeRequestId, sessionId, nextError,
-                null);
+                null, hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withApproval(ApprovalRequest request) {
-        return new ChatUiState(status, messages, activeRequestId, sessionId, error, request);
+        return new ChatUiState(status, messages, activeRequestId, sessionId, error, request,
+                hasOlder, loadingOlder, olderError);
     }
 
     public ChatUiState withoutApproval() {
-        return new ChatUiState(status, messages, activeRequestId, sessionId, error, null);
+        return new ChatUiState(status, messages, activeRequestId, sessionId, error, null,
+                hasOlder, loadingOlder, olderError);
+    }
+
+    public ChatUiState withOlder(boolean nextHasOlder, boolean nextLoadingOlder,
+                                 String nextOlderError) {
+        return new ChatUiState(status, messages, activeRequestId, sessionId, error,
+                pendingApproval, nextHasOlder, nextLoadingOlder, nextOlderError);
     }
 }

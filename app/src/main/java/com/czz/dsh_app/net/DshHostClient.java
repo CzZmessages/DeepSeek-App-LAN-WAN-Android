@@ -1,6 +1,7 @@
 package com.czz.dsh_app.net;
 
 import com.czz.dsh_app.model.DshFollowSnapshot;
+import com.czz.dsh_app.model.DshHistoryPage;
 import com.czz.dsh_app.model.DshSessionSummary;
 
 import com.google.gson.JsonArray;
@@ -317,6 +318,46 @@ public final class DshHostClient implements Closeable {
         } finally {
             socket.cancel();
         }
+    }
+
+    /**
+     * Reads one page of older Session history.
+     *
+     * <p>Items before {@code beforeSeq} are appended to the request's initial window, cut at the
+     * fixed {@code throughSeq}; {@code maxMessages} counts messages, not raw events.</p>
+     */
+    public DshHistoryPage pageHistory(String sessionId, long throughSeq, long beforeSeq, int maxMessages)
+            throws IOException {
+        JsonObject request = historyPageRequest(sessionId, throughSeq, beforeSeq, maxMessages);
+        JsonObject value = okValue(callRemote("session/page", "request", request), "session/page");
+        return readHistoryPage(value);
+    }
+
+    /** Builds the session/page request payload (package-private for unit tests). */
+    static JsonObject historyPageRequest(String sessionId, long throughSeq, long beforeSeq,
+                                         int maxMessages) {
+        JsonObject address = new JsonObject();
+        address.addProperty("kind", "session");
+        address.addProperty("sessionId", sessionId);
+
+        JsonObject request = new JsonObject();
+        request.add("address", address);
+        request.addProperty("throughSeq", throughSeq);
+        request.addProperty("beforeSeq", beforeSeq);
+        request.addProperty("maxMessages", maxMessages);
+        return request;
+    }
+
+    /** Parses the session/page result value (package-private for unit tests). */
+    static DshHistoryPage readHistoryPage(JsonObject value) throws IOException {
+        if (value == null) {
+            throw new IOException("DSH session/page returned no value");
+        }
+        long cursor = value.has("cursor") && !value.get("cursor").isJsonNull()
+                ? value.get("cursor").getAsLong() : 0L;
+        boolean hasMore = value.has("hasMore") && !value.get("hasMore").isJsonNull()
+                && value.get("hasMore").getAsBoolean();
+        return new DshHistoryPage(cursor, hasMore, value);
     }
 
     private JsonObject callRemote(String method, String paramName, JsonObject request) throws IOException {

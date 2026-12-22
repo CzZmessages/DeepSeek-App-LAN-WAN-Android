@@ -54,6 +54,8 @@ public final class ChatViewModel extends ViewModel {
     private final Map<String, ToolInfo> toolCalls = new HashMap<>();
     private String conversationId = "";
     private String conversationTitle = "";
+    /** 当前 messages 前缀里有多少条来自 B 历史窗口（用于分页时只追加 live tail）。 */
+    private int historyMessageCount;
 
     public ChatViewModel(ChatTransport transport) {
         this(transport, null);
@@ -96,9 +98,11 @@ public final class ChatViewModel extends ViewModel {
                 }
 
                 @Override
-                public void onHistory(List<ChatMessage> messages) {
+                public void onHistory(List<ChatMessage> messages, boolean hasMore) {
                     mainHandler.post(() -> connection.setValue(ConnectionState.READY));
-                    if (messages == null || messages.isEmpty()) {
+                    List<ChatMessage> historyMessages = messages == null
+                            ? Collections.emptyList() : messages;
+                    if (historyMessages.isEmpty() && !hasMore) {
                         return;
                     }
                     mainHandler.post(() -> {
@@ -110,11 +114,16 @@ public final class ChatViewModel extends ViewModel {
                                 || !current.getMessages().isEmpty()) {
                             return;
                         }
+                        historyMessageCount = historyMessages.size();
                         state.setValue(new ChatUiState(
                                 ChatUiState.Status.COMPLETED,
-                                messages,
+                                historyMessages,
                                 null,
                                 current.getSessionId(),
+                                null,
+                                null,
+                                hasMore,
+                                false,
                                 null));
                     });
                 }
@@ -159,6 +168,7 @@ public final class ChatViewModel extends ViewModel {
         conversationId = conversation.getId();
         conversationTitle = conversation.getTitle().isEmpty()
                 ? UNTITLED_CONVERSATION : conversation.getTitle();
+        historyMessageCount = 0;
         state.setValue(new ChatUiState(
                 ChatUiState.Status.COMPLETED,
                 conversation.getMessages(),
@@ -203,6 +213,7 @@ public final class ChatViewModel extends ViewModel {
         toolCalls.clear();
         conversationId = UUID.randomUUID().toString();
         conversationTitle = UNTITLED_CONVERSATION;
+        historyMessageCount = 0;
         state.setValue(ChatUiState.idle());
         String openedId = conversationId;
         ioExecutor.execute(() -> conversationStore.setLastOpened(openedId));
@@ -375,6 +386,10 @@ public final class ChatViewModel extends ViewModel {
                 messages,
                 requestId,
                 current.getSessionId(),
+                null,
+                null,
+                current.hasOlder(),
+                false,
                 null));
 
         // 先落盘本轮 prompt：即使发送后立即被杀进程，上下文也不丢
@@ -615,8 +630,113 @@ public final class ChatViewModel extends ViewModel {
                 messages,
                 null,
                 current.getSessionId(),
-                error));
+                error,
+                null,
+                current.hasOlder(),
+                false,
+                null));
         persistMessages(messages);
+    }
+
+    /**
+     * B 模式上拉加载更早历史：只在非生成中、还有更早页时触发；
+     * 返回的合并窗口与前缀计数拼回当前 live tail。
+     */
+    public void loadOlderHistory() {
+        if (conversationStore != null) {
+            return;
+        }
+        ChatUiState current = state.getValue();
+        if (current == null || current.isBusy()
+                || !current.hasOlder() || current.isLoadingOlder()) {
+            return;
+        }
+        int olderGeneration = generation.get();
+        ChatUiState loadingState = current.withOlder(true, true, null);
+        state.setValue(loadingState);
+        try {
+            transport.loadOlderHistory(new ChatTransport.Listener() {
+                @Override
+                public void onStarted(String sessionId) {
+                }
+
+                @Override
+                public void onDelta(String delta) {
+                }
+
+                @Override
+                public void onCompleted() {
+                }
+
+                @Override
+                public void onError(ChatError error) {
+                }
+
+                @Override
+                public void onOlderHistory(List<ChatMessage> messages, boolean hasMore) {
+                    mainHandler.post(() -> {
+                        if (generation.get() != olderGeneration) {
+                            return;
+                        }
+                        ChatUiState s = state.getValue();
+                        if (s == null) {
+                            return;
+                        }
+                        List<ChatMessage> merged = mergeOlderHistory(
+                                s.getMessages(), historyMessageCount, messages);
+                        historyMessageCount = messages == null ? 0 : messages.size();
+                        state.setValue(s.withMessages(merged).withOlder(hasMore, false, null));
+                    });
+                }
+
+                @Override
+                public void onOlderHistoryFailed(boolean authFailed, String message) {
+                    mainHandler.post(() -> {
+                        if (generation.get() != olderGeneration) {
+                            return;
+                        }
+                        ChatUiState s = state.getValue();
+                        if (s == null) {
+                            return;
+                        }
+                        String text = message == null || message.isEmpty()
+                                ? "加载更早消息失败" : message;
+                        state.setValue(s.withOlder(s.hasOlder(), false, text));
+                        if (authFailed) {
+                            connection.setValue(ConnectionState.AUTH_FAILED);
+                        }
+                    });
+                }
+            });
+        } catch (RuntimeException e) {
+            String text = e.getMessage() == null ? "加载更早消息失败" : e.getMessage();
+            state.setValue(loadingState.withOlder(true, false, text));
+        }
+    }
+
+    /**
+     * 合并分页返回的更早历史和当前 live tail。
+     *
+     * @param currentMessages   当前 state 里的消息
+     * @param historyPrefixCount 旧历史消息条数（当前消息列表前缀）
+     * @param mergedHistory     分页后合并的完整历史窗口
+     */
+    static List<ChatMessage> mergeOlderHistory(List<ChatMessage> currentMessages,
+                                               int historyPrefixCount,
+                                               List<ChatMessage> mergedHistory) {
+        if (mergedHistory == null) {
+            return new ArrayList<>(
+                    currentMessages == null ? Collections.emptyList() : currentMessages);
+        }
+        List<ChatMessage> merged = new ArrayList<>(mergedHistory);
+        int currentSize = currentMessages == null ? 0 : currentMessages.size();
+        int start = Math.max(0, Math.min(historyPrefixCount, currentSize));
+        if (currentMessages != null) {
+            for (int i = start; i < currentSize; i++) {
+                merged.add(currentMessages.get(i));
+            }
+        }
+        return merged;
     }
 
     private void runIfCurrent(int requestGeneration, Runnable action) {

@@ -1,17 +1,19 @@
 # 10 冷记忆索引（唯一入口）
 
 > 用法：先在本表按触发词找到「文件 + 节」，只读命中那一节；禁止整本读 11/12/13。
-> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-15。
+> 状态口径：已上机验证 / 只编译过 / 未验证 / 已废弃。最近更新：2026-12-22。
 
 ## 0. 触发词总表
 
 | 触发词 | 读哪个文件 | 哪一节 | 一句话说明 |
 |---|---|---|---|
+| 历史分页、加载更早消息、session/page、beforeSeq、cursor、loadOlderHistory | `工作摘要.md` / `14_cold_map.md` | 2026-12-22 / §3 历史 / §4 | B 历史分页：`followOnce(20)` 初始快照（带 cursor/hasMore）+ `session/page` 向前翻页（`beforeSeq`/`throughSeq`/`maxMessages=20`），顶栏按钮/滚顶自动加载/失败重试/位置保持；真机 testOrder 验收通过（2026-12-22） |
+| 需要用户协助、卡住、重启 dsh web、token 过期、adb reverse、127、扫码、授权 | `AGENTS.md` / `13_cold_lessons.md` | 协作节奏 / §15 | Host 默认仅 127.0.0.1；adb reverse + 127 档案需当前启动 token（重启即变，旧 token 401）；卡在用户协助时立即一句话说清需要什么（2026-12-22 用户明确） |
 | 设备、PLR-AL30、dss02、开发板、adb 选设备 | `AGENTS.md` / `13_cold_lessons.md` | 约束 / §14 | 只对 PLR-AL30 装机/跑测试；`dss02` 是开发板不是手机，别碰（2026-12-15 用户明确） |
 | 多主机、档案、profile、切换 Host、BHostStore、SQLite、HostProfileDb | `工作摘要.md` / `14_cold_map.md` | 2026-12-15 / §2-§4 | B 配置改 SQLite：`host_profiles` + `meta`（b_mode/active_profile_id），设置页档案列表可新建/切换/改名/删除；A Key 仍在 SP（2026-12-15 已上机） |
 | connectedDebugAndroidTest、instrumented test、androidTest、数据被清、卸载重装 | `13_cold_lessons.md` | §14 | 对真机跑 connected 测试会卸载重装 App 清空数据（2026-12-15 发生在 PLR-AL30） |
 | 断网、切网、重连、同会话、刷新、重试、加载会话失败、抽屉 | `工作摘要.md` / `14_cold_map.md` | 2026-12-15 / §4-§5 | 2026-12-15 已实现同会话点按 `resetChatState()+recreate()` 重连、抽屉失败点击重试；真机断网/回网/离线发送验收通过 |
-| Host 127.0.0.1、局域网连不上、Cookie、authority、401、403、扫码失效 | `13_cold_lessons.md` / `工作摘要.md` | §13 / 2026-12-15 | `dsh web` 监听地址与扫码 Cookie 的 authority 必须一致；局域网需 `--host 192.168.1.110`/`0.0.0.0` |
+| Host 127.0.0.1、局域网连不上、Cookie、authority、401、403、扫码失效 | `13_cold_lessons.md` / `工作摘要.md` | §13 / 2026-12-15 | `dsh web` 监听地址与扫码 Cookie 的 authority 必须一致；局域网需 `--host 192.168.1.110`/`0.0.0.0`；127 + adb reverse 需当前启动 token（重启会变，旧 token 401） |
 | 工具审批、审批卡片、approval、$events、waterfall、interactions=answer、allowed-once、拒绝 | `11_cold_migration.md` / `13_cold_lessons.md` | §9 工具审批协议侦察 / §8 / §11 | 审批是 Remote Event waterfall；`$events` + `interactions=answer` + `$events/result`，`request` 不带工具参数；卡片只保留 bottom 约束；2026-12-03 LAN 下 allow/reject 已复测 |
 | 工具调用、tool/call、tool/result、工具消息、pwsh 卡片、参数、结果 | `11_cold_migration.md` / `13_cold_lessons.md` | §10 工具调用展示 / §12 | B 把 tool/call/tool/result 显示为“工具”消息；空 assistant 占位前插入，保证工具在最终回答前 |
 | 两种模式、A/B 并存、B 优先、没有切换开关、清除 B、换主机、换电脑、家里/公司 | `11_cold_migration.md` | §7 架构语义与换主机边界 | B 以 Host 为主、A 是裸 API；运行时 B 配置优先，换主机走清/填/加载/启用 |
